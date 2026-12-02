@@ -66,7 +66,7 @@ def parse_prescription(image_source):
         if image is not None:
             gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
             gray = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)[1]
-            text = pytesseract.image_to_string(gray)
+            text = pytesseract.image_to_string(gray, timeout=10)
     except Exception:
         logger.exception("Prescription OCR unavailable or failed")
     words = {word.lower() for word in re.findall(r"[A-Za-z]{3,}", text)}

@@ -190,6 +190,24 @@ class CustomerCommunicationTests(TestCase):
         parse.assert_called_once()
         self.assertIn(parse.call_args.args[0].name, response.data["image"])
 
+    @patch("pytesseract.image_to_string", side_effect=RuntimeError("OCR timed out"))
+    def test_prescription_upload_completes_when_ocr_times_out(self, image_to_string):
+        from PIL import Image
+
+        image_buffer = BytesIO()
+        Image.new("RGB", (2, 2), color="white").save(image_buffer, format="PNG")
+        image = SimpleUploadedFile("prescription.png", image_buffer.getvalue(), content_type="image/png")
+        self.client.force_authenticate(self.user)
+
+        with TemporaryDirectory() as media_root:
+            with override_settings(MEDIA_ROOT=media_root):
+                response = self.client.post("/api/prescriptions/", {"image": image}, format="multipart")
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.data["status"], "pending")
+        image_to_string.assert_called_once()
+        self.assertEqual(image_to_string.call_args.kwargs["timeout"], 10)
+
     @override_settings(FRONTEND_URL="https://shop.example", BACKEND_PUBLIC_URL="https://api.example")
     @patch("core.email_service._send")
     def test_abandoned_cart_email_has_thumbnail_and_direct_checkout_link(self, send):
