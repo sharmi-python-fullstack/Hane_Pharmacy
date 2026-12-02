@@ -79,23 +79,23 @@ Open `http://localhost:5173`. The default API is `http://127.0.0.1:8000/api`; up
 
 ## PostgreSQL deployment configuration
 
-Set one environment variable on the Django host:
+Set `DATABASE_URL` on the Django host to the connection string for a PostgreSQL database dedicated to Hane:
 
 ```text
 DATABASE_URL=postgresql://USER:PASSWORD@HOST:5432/DBNAME
 ```
 
-Then run `python manage.py migrate`. The Render blueprint seeds demonstration catalog content, including the bundled image URLs, so the demo storefront has sample data. This content is not verified for real dispensing. Do not use the demo catalog or its placeholder pharmacy details for a real public store. The seed command skips its predictable test accounts when `DEBUG=False`.
+Keep the connection string private; do not commit it or paste it into source files. The Render Blueprint declares `DATABASE_URL` as a manually configured secret and does not create a Render database. After configuring the URL, the backend build runs migrations and seeds demonstration catalog content, including bundled product image URLs. This content is not verified for real dispensing. Do not use the demo catalog or its placeholder pharmacy details for a real public store. The seed command skips its predictable test accounts when `DEBUG=False`.
 
 ## Deployment outline
 
 1. Push the repository to GitHub (commands below).
-2. Create or sync a Blueprint from the repository's `render.yaml`. It manages the existing `Hane_Pharmacy` backend and `Hane_Pharmacy-1` static site, and provisions a separate `hane-pharmacy-db` PostgreSQL database for Hane.
-3. Keep the existing unrelated `coursecontentgenerator` database untouched. Never point Hane at that database.
+2. Create or sync a Blueprint from the repository's `render.yaml`. It manages the existing `Hane_Pharmacy` backend and `Hane_Pharmacy-1` static site.
+3. Create a separate PostgreSQL database for Hane (for example, a Neon project) and set its connection string as the backend's `DATABASE_URL` secret in Render. The Blueprint will not provision another Render database. Never point Hane at the unrelated `coursecontentgenerator` database.
 4. Enter the Brevo and Razorpay secrets in Render if those features are needed. Do not commit credentials. OpenAI is optional.
-5. After deployment, verify `https://hane-pharmacy.onrender.com/api/health/` and the storefront. Before real sales, replace the demonstration catalog and placeholder legal, pharmacy, contact, and licensing content with reviewed information.
+5. After deployment, verify `https://hane-pharmacy.onrender.com/api/health/`, the product API, and the storefront. Before real sales, replace the demonstration catalog and placeholder legal, pharmacy, contact, and licensing content with reviewed information.
 
-Render's Free Postgres database expires 30 days after creation; this Blueprint's database is for a temporary demo only. Free web services sleep when idle and block SMTP ports 25, 465, and 587, so the current Brevo SMTP configuration will not send email from that plan. For persistent data, use a paid database or a suitable external provider and update `DATABASE_URL` securely. Confirm provider backup and retention limits before relying on the service for real orders or prescriptions.
+Render Free web services sleep when idle and block SMTP ports 25, 465, and 587, so the current Brevo SMTP configuration will not send email from that plan. Check your database provider's backup, retention, and availability limits before relying on the service for real orders or prescriptions.
 
 ## Git commands
 
