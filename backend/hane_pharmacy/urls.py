@@ -1,9 +1,20 @@
 from django.conf import settings
 from django.conf.urls.static import static
 from django.contrib import admin
+from django.http import JsonResponse
 from django.urls import include, path
 
+
+def api_root(request):
+    return JsonResponse({
+        "status": "ok",
+        "service": "hane-pharmacy-api",
+        "health": "/api/health/",
+    })
+
+
 urlpatterns = [
+    path("", api_root),
     path("django-admin/", admin.site.urls),
     path("api/", include("core.urls")),
 ]

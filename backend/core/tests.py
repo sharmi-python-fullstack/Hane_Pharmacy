@@ -10,6 +10,16 @@ from .models import Cart, CartItem, Category, Order, Prescription, Product, User
 
 
 class HealthCheckTests(SimpleTestCase):
+    def test_api_root_returns_service_status(self):
+        response = self.client.get("/")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {
+            "status": "ok",
+            "service": "hane-pharmacy-api",
+            "health": "/api/health/",
+        })
+
     def test_health_endpoint_returns_service_status(self):
         response = self.client.get("/api/health/")
 
