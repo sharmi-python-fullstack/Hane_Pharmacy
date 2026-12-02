@@ -6,12 +6,12 @@ Hane Pharmacy is a full-stack online pharmacy and wellness e-commerce project. I
 
 - Premium responsive pastel medical UI: dynamic home banner, category/brand/product carousels, offers, search/filter/sort, hoverable cards, responsive navigation, logo, chatbot, and an Apollo-inspired multi-column footer.
 - 12 required storefront pages: Home, Shop, product detail, categories, Cart, Checkout, Auth, Account, Tracking, Contact, About/FAQ, Privacy, Terms, plus newsletter unsubscribe.
-- Database-backed CMS: hero banners, medical brands and logos, categories, products/images/prices/stock/salts, coupons, FAQ/About/Contact/legal content, footer text and social links. These can be changed from the React admin JSON editor or Django admin.
+- Database-backed CMS: the global storefront-copy record, hero banners, medical brands and logos, categories, products/images/prices/stock/salts, coupons, FAQ/About/Contact/legal content, footer text and social links. These can be changed from the React admin JSON editor or Django admin.
 - Fully modelled cart/order/payment flow; tax/shipping/coupon calculation; Razorpay order creation and signature verification; payment records; stock decrement.
 - Saved products are available from the header heart and persist in the current browser; cart counts update immediately, and route changes return the view to the page top.
-- Email OTP registration and password reset; Brevo HTTP API or SMTP HTML delivery for welcome, order/payment confirmation, processing/shipping/delivery/cancellation/delay updates, newsletter subscription/unsubscribe, and abandoned carts.
+- Email OTP registration and password reset; Brevo HTTP API or SMTP HTML delivery for welcome, order/payment confirmation, processing/shipping/delivery/cancellation/delay updates, newsletter subscription/unsubscribe confirmations, and abandoned carts.
 - Prescription upload/OCR hook, pharmacist approval workflow, duplicate salt/interaction warnings, salt alternative recommendations, symptom search, chat support, demand/refill foundations.
-- Admin dashboard for sales/orders/customers/low stock/forecast; CRUD access to content and catalog; order/status/payment/contact/newsletter/customer management; pharmacist prescription review queue.
+- Admin dashboard for sales/orders/customers/low stock/forecast; CRUD access to content and catalog; order fulfilment status, tracking number/link, and customer note management; payment/contact/newsletter/customer management; pharmacist prescription review queue.
 - Database-backed FAQ responses in the chatbot, searchable customer conversation history, and editable product gallery image URLs.
 
 ## Local quick start
@@ -36,7 +36,7 @@ If PowerShell blocks activation, run the interpreter explicitly instead:
 .\.venv\Scripts\python.exe manage.py runserver
 ```
 
-The seed creates **100 demonstration products**, categories, fictional demo brands, bundled product illustrations, banners and coupons. Product names and pricing are illustrative, and are not verified medicine records; ingredient and dosage data is intentionally omitted. Use a pharmacist-reviewed catalog and a reliable drug-interaction database before any real dispensing. Existing product records are preserved when the seed is rerun. The documented test accounts are created only when `DEBUG=True`; a production run (`DEBUG=False`) does not create accounts with the known demo password.
+The seed creates **100 India-tagged personal-care listings** from Open Beauty Facts, with bundled product photos and product-source links, plus categories, banners and coupons. The catalog is community-contributed and may be inaccurate; it is not a medicine catalog. Prices, tax and stock are placeholders, stock starts at zero, and demo listings are blocked from checkout until an admin verifies them and clears the `is_demo` flag. The importer keeps existing catalog records and deactivates the old seeded `HANE-001`–`HANE-100` demo items. Product image/data attribution and license links are in `frontend/public/products/OPEN-BEAUTY-FACTS-ATTRIBUTION.txt`; Open Beauty Facts warns that packaging artwork, trademarks and other third-party rights may apply, so review rights for your intended use before publishing or selling. The documented test accounts are created only when `DEBUG=True`; a production run (`DEBUG=False`) does not create accounts with the known demo password.
 
 ### Uploaded media and database content
 
@@ -105,7 +105,7 @@ Set `DATABASE_URL` on the Django host to the connection string for a PostgreSQL 
 DATABASE_URL=postgresql://USER:PASSWORD@HOST:5432/DBNAME
 ```
 
-Keep the connection string private; do not commit it or paste it into source files. The Render Blueprint declares `DATABASE_URL` as a manually configured secret and does not create a Render database. After configuring the URL, the backend build runs migrations and seeds demonstration catalog content, including bundled product image URLs. This content is not verified for real dispensing. Do not use the demo catalog or its placeholder pharmacy details for a real public store. The seed command skips its predictable test accounts when `DEBUG=False`.
+Keep the connection string private; do not commit it or paste it into source files. The Render Blueprint declares `DATABASE_URL` as a manually configured secret and does not create a Render database. After configuring the URL, the backend build runs migrations and seeds personal-care demo listings with bundled image URLs. Verify each product, supplier, packaging-photo rights, price, tax and stock before offering it for sale; update the records in the admin panel and set `is_demo` to false only after review. The seed command skips its predictable test accounts when `DEBUG=False`.
 
 ## Deployment outline
 
@@ -113,7 +113,7 @@ Keep the connection string private; do not commit it or paste it into source fil
 2. Create or sync a Blueprint from the repository's `render.yaml`. It manages the existing `Hane_Pharmacy` backend and `Hane_Pharmacy-1` static site.
 3. Create a separate PostgreSQL database for Hane (for example, a Neon project) and set its connection string as the backend's `DATABASE_URL` secret in Render. The Blueprint will not provision another Render database. Never point Hane at the unrelated `coursecontentgenerator` database.
 4. Enter `BREVO_API_KEY`, `DEFAULT_FROM_EMAIL`, and Razorpay secrets in Render. To persist uploaded media, also set `CLOUDINARY_URL`; do not commit credentials. OpenAI is optional.
-5. After deployment, verify `https://hane-pharmacy.onrender.com/api/health/`, the product API, and the storefront. Before real sales, replace the demonstration catalog and placeholder legal, pharmacy, contact, and licensing content with reviewed information.
+5. After deployment, verify `https://hane-pharmacy.onrender.com/api/health/`, the product API, and the storefront. Before real sales, verify the product catalog and image rights, set real price/tax/stock data, clear `is_demo` only for reviewed products, and replace placeholder legal, pharmacy, contact, and licensing content with reviewed information.
 
 Render Free web services sleep when idle and block SMTP ports 25, 465, and 587. Configure `BREVO_API_KEY` to send Brevo email through HTTPS from that plan; SMTP is only a fallback for hosts that permit it. Check your database provider's backup, retention, and availability limits before relying on the service for real orders or prescriptions.
 

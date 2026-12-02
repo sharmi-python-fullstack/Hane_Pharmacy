@@ -47,13 +47,22 @@ def _faq_answer(question):
     return best_match
 
 
-def parse_prescription(image_path):
-    """OCR image and match recognized tokens to catalogue products; gracefully degrades if OCR isn't installed."""
+def parse_prescription(image_source):
+    """OCR an uploaded image from storage and match tokens to products."""
     text = ""
     try:
         import cv2
+        import numpy as np
         import pytesseract
-        image = cv2.imread(str(image_path))
+        if hasattr(image_source, "open") and hasattr(image_source, "read"):
+            image_source.open("rb")
+            try:
+                image_bytes = image_source.read()
+            finally:
+                image_source.close()
+            image = cv2.imdecode(np.frombuffer(image_bytes, dtype=np.uint8), cv2.IMREAD_COLOR)
+        else:
+            image = cv2.imread(str(image_source))
         if image is not None:
             gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
             gray = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)[1]

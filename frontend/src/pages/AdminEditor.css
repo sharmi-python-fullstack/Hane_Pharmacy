@@ -71,6 +71,16 @@
   background: white;
 }
 
+.admin-product-thumbnail {
+  display: block;
+  width: 52px;
+  height: 52px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  object-fit: contain;
+  background: white;
+}
+
 @media (max-width: 650px) {
   .editor-fields {
     grid-template-columns: 1fr;

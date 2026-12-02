@@ -1,6 +1,6 @@
 import { CheckCircle2, CreditCard, LockKeyhole, MapPin, ShieldCheck } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import api, { endpointError } from '../services/api';
 import { notifyCartCountChange } from '../services/storeState';
@@ -12,7 +12,8 @@ export default function Checkout() {
   const [addresses, setAddresses] = useState([]);
   const [prescriptions, setPrescriptions] = useState([]);
   const [address, setAddress] = useState(emptyAddress);
-  const [coupon, setCoupon] = useState('');
+  const [searchParams] = useSearchParams();
+  const [coupon, setCoupon] = useState(() => (searchParams.get('coupon') || window.sessionStorage.getItem('hane:checkout-coupon') || '').toUpperCase());
   const [selectedRx, setSelectedRx] = useState('');
   const [placing, setPlacing] = useState(false);
   const [paymentStarting, setPaymentStarting] = useState(false);
@@ -99,6 +100,7 @@ export default function Checkout() {
         coupon_code: coupon,
         prescription_id: selectedRx || undefined,
       });
+      window.sessionStorage.removeItem('hane:checkout-coupon');
       notifyCartCountChange(-cart.items.reduce((count, item) => count + item.quantity, 0));
       if (requiresPrescription && order.status === 'pending_rx') {
         setFinished({ ...order, pending: true });

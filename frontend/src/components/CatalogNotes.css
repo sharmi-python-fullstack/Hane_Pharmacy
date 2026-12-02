@@ -1,0 +1,32 @@
+.demo-listing-label {
+  display: inline-flex;
+  width: fit-content;
+  margin: 0 0 0.4rem;
+  padding: 0.22rem 0.5rem;
+  border-radius: 999px;
+  background: #fff7ed;
+  color: #9a3412;
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.demo-catalog-note {
+  margin: 0.4rem 0;
+  color: #9a3412;
+  font-size: 0.78rem;
+  line-height: 1.4;
+}
+
+.product-attribution {
+  display: block;
+  margin-top: 0.55rem;
+  color: #475569;
+  font-size: 0.72rem;
+  line-height: 1.4;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.product-attribution:hover {
+  color: #0f766e;
+}

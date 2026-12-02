@@ -21,6 +21,7 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from .ai_services import (cart_safety_check, chatbot_reply, parse_prescription, simple_demand_forecast,
                           substitute_recommendations, symptom_search)
 from .email_service import (send_abandoned_cart_email, send_newsletter_welcome_email,
+                            send_newsletter_unsubscribe_email,
                             send_order_confirmation_email, send_password_reset_otp_email,
                             send_registration_otp_email, send_welcome_email)
 from .models import (ActiveSalt, Address, Cart, CartItem, Category, ChatLog, ContactMessage, Coupon, HeroBanner,
@@ -161,7 +162,7 @@ class ProductViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         qs = super().get_queryset()
-        if self.action == "list" and not (self.request.user.is_authenticated and self.request.user.is_staff_member):
+        if not (self.request.user.is_authenticated and self.request.user.is_staff_member):
             qs = qs.filter(is_active=True)
         params = self.request.query_params
         search = params.get("search") or params.get("q")
@@ -268,6 +269,8 @@ class CartView(APIView):
         serializer.is_valid(raise_exception=True)
         product = serializer.validated_data["product"]
         quantity = serializer.validated_data["quantity"]
+        if product.is_demo:
+            return Response({"detail": "This demo catalog listing cannot be purchased until its details, price, tax, and stock are verified."}, status=400)
         if product.stock_quantity < quantity:
             return Response({"detail": "That quantity is not available."}, status=400)
         item, created = CartItem.objects.get_or_create(cart=cart, product=product, defaults={"quantity": quantity})
@@ -286,6 +289,7 @@ class CartItemDetailView(APIView):
     def _item(self, request, pk): return get_object_or_404(CartItem, pk=pk, cart__user=request.user)
     def patch(self, request, pk):
         item = self._item(request, pk); qty = int(request.data.get("quantity", item.quantity))
+        if item.product.is_demo: return Response({"detail": "This demo catalog listing cannot be purchased until it has been verified."}, status=400)
         if qty < 1 or qty > item.product.stock_quantity: return Response({"detail": "Invalid quantity."}, status=400)
         item.quantity = qty; item.save(); item.cart.reminder_sent = False; item.cart.save(); return Response(CartItemSerializer(item).data)
     def delete(self, request, pk):
@@ -310,7 +314,7 @@ class PrescriptionViewSet(viewsets.ModelViewSet):
 
     def perform_create(self, serializer):
         prescription = serializer.save(user=self.request.user, status=Prescription.Status.PROCESSING)
-        output = parse_prescription(prescription.image.path)
+        output = parse_prescription(prescription.image)
         prescription.ocr_text, prescription.parsed_medicines, prescription.status = output["ocr_text"], output["matches"], Prescription.Status.PENDING
         prescription.save(update_fields=["ocr_text", "parsed_medicines", "status", "updated_at"])
 
@@ -339,6 +343,8 @@ class OrderViewSet(viewsets.ModelViewSet):
         locked_products = {product.id: product for product in Product.objects.select_for_update().filter(id__in=[item.product_id for item in items]).order_by("id")}
         for item in items:
             item.product = locked_products[item.product_id]
+            if item.product.is_demo:
+                return Response({"detail": f"{item.product.name} is a demo catalog listing and cannot be purchased until it has been verified."}, status=400)
             if not item.product.is_active or item.quantity > item.product.stock_quantity: return Response({"detail": f"{item.product.name} no longer has enough stock."}, status=400)
         address = request.data.get("shipping_address")
         if request.data.get("address_id"):
@@ -447,7 +453,11 @@ class NewsletterUnsubscribeView(APIView):
     permission_classes = [AllowAny]
     def get(self, request, token):
         subscriber = get_object_or_404(NewsletterSubscriber, unsubscribe_token=token)
-        subscriber.is_active = False; subscriber.unsubscribed_at = timezone.now(); subscriber.save(update_fields=["is_active", "unsubscribed_at", "updated_at"])
+        if subscriber.is_active:
+            subscriber.is_active = False
+            subscriber.unsubscribed_at = timezone.now()
+            subscriber.save(update_fields=["is_active", "unsubscribed_at", "updated_at"])
+            send_newsletter_unsubscribe_email(subscriber)
         return Response({"detail": "You have been unsubscribed."})
 
 

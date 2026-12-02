@@ -121,6 +121,16 @@ def send_newsletter_welcome_email(subscriber):
     return _send("You’re subscribed to Hane Pharmacy", subscriber.email, f"You’re subscribed. Unsubscribe: {url}", _layout("Thanks for subscribing", body))
 
 
+def send_newsletter_unsubscribe_email(subscriber):
+    body = "<p>Your email address has been removed from Hane Pharmacy newsletter updates. You will not receive further marketing emails unless you subscribe again.</p><p>You can continue browsing the Hane Pharmacy website at any time.</p>"
+    return _send(
+        "You have unsubscribed from Hane Pharmacy",
+        subscriber.email,
+        "You have been unsubscribed from Hane Pharmacy newsletter updates.",
+        _layout("Unsubscription confirmed", body),
+    )
+
+
 def _abandoned_cart_image_url(product):
     image_url = product.image_url
     backend_image = False

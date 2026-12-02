@@ -1,0 +1,116 @@
+.route-transition {
+  animation: route-enter 220ms ease-out both;
+}
+
+.hero {
+  animation: hero-enter 320ms ease-out both;
+}
+
+.carousel-shell {
+  position: relative;
+}
+
+.carousel-track {
+  display: flex;
+  gap: 15px;
+  overflow-x: auto;
+  padding: 2px 2px 10px;
+  scroll-behavior: smooth;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: thin;
+}
+
+.carousel-track > * {
+  flex: 0 0 auto;
+  scroll-snap-align: start;
+}
+
+.product-carousel .carousel-track > .product-card {
+  flex-basis: 248px;
+}
+
+.brand-carousel .carousel-track > .brand-card {
+  flex-basis: 165px;
+}
+
+.carousel-button {
+  position: absolute;
+  top: 42%;
+  z-index: 2;
+  display: grid;
+  width: 36px;
+  height: 36px;
+  place-items: center;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: white;
+  color: var(--green);
+  opacity: 0;
+  transition: opacity 160ms ease;
+}
+
+.carousel-shell:hover .carousel-button,
+.carousel-button:focus-visible {
+  opacity: 1;
+}
+
+.carousel-button.previous {
+  left: -12px;
+}
+
+.carousel-button.next {
+  right: -12px;
+}
+
+.coupon-reminder {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 18px;
+  padding: 12px 15px;
+  border-radius: 10px;
+  background: var(--mint);
+  color: #155e56;
+}
+
+.coupon-reminder a {
+  margin-left: auto;
+  font-weight: 700;
+  text-decoration: underline;
+}
+
+@keyframes route-enter {
+  from { opacity: 0; transform: translateY(5px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes hero-enter {
+  from { opacity: .7; }
+  to { opacity: 1; }
+}
+
+@media (max-width: 650px) {
+  .carousel-button {
+    display: none;
+  }
+
+  .product-carousel .carousel-track > .product-card {
+    flex-basis: min(72vw, 248px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .route-transition,
+  .hero {
+    animation: none;
+  }
+
+  .carousel-track {
+    scroll-behavior: auto;
+  }
+
+  .carousel-button {
+    transition: none;
+  }
+}

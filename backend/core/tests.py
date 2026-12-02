@@ -1,16 +1,20 @@
 import json
 from decimal import Decimal
-from io import StringIO
+from io import BytesIO, StringIO
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.core.management import call_command
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import SimpleTestCase, TestCase, override_settings
 from rest_framework.test import APIClient
 
 from .ai_services import chatbot_reply
-from .email_service import send_abandoned_cart_email, send_order_status_email, send_registration_otp_email
-from .models import Cart, CartItem, Category, ChatLog, Order, Prescription, Product, ProductImage, SiteContentCMS, User
+from .email_service import (send_abandoned_cart_email, send_newsletter_unsubscribe_email,
+                            send_order_status_email, send_registration_otp_email)
+from .models import (Cart, CartItem, Category, ChatLog, NewsletterSubscriber, Order,
+                     PaymentTransaction, Prescription, Product, ProductImage, SiteContentCMS, User)
 
 
 class BrevoEmailDeliveryTests(SimpleTestCase):
@@ -61,6 +65,9 @@ class TransactionalEmailContentTests(SimpleTestCase):
     @patch("core.email_service._send")
     def test_delivered_cancellation_and_delay_have_clear_messages(self, send):
         for status, expected in (
+            (Order.Status.PROCESSING, "preparing your order"),
+            (Order.Status.SHIPPED, "handed to the courier"),
+            (Order.Status.OUT_FOR_DELIVERY, "out for delivery today"),
             (Order.Status.DELIVERED, "has been delivered"),
             (Order.Status.CANCELLED, "has been cancelled"),
             (Order.Status.DELAYED, "delivery is delayed"),
@@ -68,6 +75,17 @@ class TransactionalEmailContentTests(SimpleTestCase):
             with self.subTest(status=status):
                 send_order_status_email(self.order, status)
                 self.assertIn(expected, send.call_args.args[2])
+
+    @patch("core.email_service._send")
+    def test_unsubscribe_confirmation_has_clear_message(self, send):
+        subscriber = SimpleNamespace(email="customer@example.com")
+        send_newsletter_unsubscribe_email(subscriber)
+
+        subject, recipient, text, html = send.call_args.args
+        self.assertIn("unsubscribed", subject.lower())
+        self.assertEqual(recipient, subscriber.email)
+        self.assertIn("unsubscribed from Hane Pharmacy newsletter", text)
+        self.assertIn("Unsubscription confirmed", html)
 
 
 class CustomerCommunicationTests(TestCase):
@@ -85,6 +103,92 @@ class CustomerCommunicationTests(TestCase):
             image_url="/products/hane-001.svg",
         )
         self.client = APIClient()
+
+    def test_seed_imports_100_sourced_personal_care_items_as_demo_only(self):
+        call_command("seed_data", stdout=StringIO())
+
+        imported = Product.objects.filter(sku__startswith="OBF-")
+        self.assertEqual(imported.count(), 100)
+        self.assertEqual(
+            imported.filter(is_demo=True, stock_quantity=0, product_type=Product.ProductType.WELLNESS).count(),
+            100,
+        )
+        self.assertEqual(imported.exclude(source_url="").exclude(image_license="").count(), 100)
+        self.assertEqual(imported.filter(image_url__startswith="/products/obf-").count(), 100)
+
+    def test_demo_product_cannot_be_added_to_cart_or_checked_out(self):
+        self.product.stock_quantity = 2
+        self.product.is_demo = True
+        self.product.save(update_fields=["stock_quantity", "is_demo", "updated_at"])
+        self.client.force_authenticate(self.user)
+
+        add_to_cart = self.client.post(
+            "/api/cart/",
+            {"product_id": self.product.id, "quantity": 1},
+            format="json",
+        )
+        self.assertEqual(add_to_cart.status_code, 400)
+        self.assertIn("demo catalog listing", add_to_cart.data["detail"])
+        self.assertFalse(CartItem.objects.filter(product=self.product).exists())
+
+        cart = Cart.objects.get(user=self.user)
+        CartItem.objects.create(cart=cart, product=self.product, quantity=1)
+        checkout = self.client.post("/api/orders/", {}, format="json")
+
+        self.assertEqual(checkout.status_code, 400)
+        self.assertIn("demo catalog listing", checkout.data["detail"])
+        self.assertEqual(Order.objects.count(), 0)
+
+    def test_inactive_product_is_hidden_from_public_detail_route(self):
+        self.product.is_active = False
+        self.product.save(update_fields=["is_active", "updated_at"])
+
+        response = self.client.get(f"/api/products/{self.product.slug}/")
+
+        self.assertEqual(response.status_code, 404)
+
+    @patch("core.views.send_newsletter_welcome_email")
+    def test_subscribe_sends_welcome_email(self, send_welcome):
+        response = self.client.post(
+            "/api/newsletter/subscribe/",
+            {"email": self.user.email},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 201)
+        send_welcome.assert_called_once()
+        self.assertEqual(send_welcome.call_args.args[0].email, self.user.email)
+
+    @patch("core.views.send_newsletter_unsubscribe_email")
+    def test_unsubscribe_sends_one_confirmation_only_on_active_transition(self, send_unsubscribe):
+        subscriber = NewsletterSubscriber.objects.create(email="subscriber@example.com")
+        url = f"/api/newsletter/unsubscribe/{subscriber.unsubscribe_token}/"
+
+        first = self.client.get(url)
+        second = self.client.get(url)
+
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(second.status_code, 200)
+        subscriber.refresh_from_db()
+        self.assertFalse(subscriber.is_active)
+        send_unsubscribe.assert_called_once()
+
+    @patch("core.views.parse_prescription", return_value={"ocr_text": "", "matches": []})
+    def test_prescription_upload_passes_storage_file_not_local_path_to_parser(self, parse):
+        from PIL import Image
+
+        image_buffer = BytesIO()
+        Image.new("RGB", (2, 2), color="white").save(image_buffer, format="PNG")
+        image = SimpleUploadedFile("prescription.png", image_buffer.getvalue(), content_type="image/png")
+        self.client.force_authenticate(self.user)
+
+        with TemporaryDirectory() as media_root:
+            with override_settings(MEDIA_ROOT=media_root):
+                response = self.client.post("/api/prescriptions/", {"image": image}, format="multipart")
+
+        self.assertEqual(response.status_code, 201)
+        parse.assert_called_once()
+        self.assertIn(parse.call_args.args[0].name, response.data["image"])
 
     @override_settings(FRONTEND_URL="https://shop.example", BACKEND_PUBLIC_URL="https://api.example")
     @patch("core.email_service._send")
@@ -161,12 +265,50 @@ class HealthCheckTests(SimpleTestCase):
 class SeedDataProductionSafetyTests(TestCase):
     @override_settings(DEBUG=False)
     def test_seed_does_not_create_predictable_demo_accounts_in_production(self):
+        category = Category.objects.create(name="Legacy demo")
+        legacy = Product.objects.create(
+            name="DEMO legacy product",
+            sku="HANE-001",
+            category=category,
+            description="Legacy demo catalog item",
+            price=Decimal("100.00"),
+            mrp=Decimal("100.00"),
+            stock_quantity=12,
+            image_url="/products/hane-001.svg",
+        )
+        copy = SiteContentCMS.objects.create(
+            key="site-copy",
+            page="global",
+            data={
+                "search": {"placeholder": "Search medicines, wellness & more"},
+                "shop": {
+                    "title": "Medicines & wellness essentials",
+                    "description": "Explore our catalog with clear pricing, stock, and prescription labels.",
+                    "search_placeholder": "Search medicine, salt, brand or wellness care",
+                },
+                "home": {
+                    "trust_products_title": "Authentic products",
+                    "trust_products_body": "Trusted brand catalog",
+                    "featured_title": "Featured care picks",
+                    "custom_text": "Keep this admin-edited text.",
+                },
+            },
+        )
         output = StringIO()
         call_command("seed_data", stdout=output)
 
         self.assertFalse(User.objects.filter(email="admin@hanepharmacy.test").exists())
         self.assertNotIn("HaneDemo@123", output.getvalue())
-        self.assertEqual(Product.objects.get(sku="HANE-001").image_url, "/products/hane-001.svg")
+        legacy.refresh_from_db()
+        self.assertFalse(legacy.is_active)
+        self.assertTrue(legacy.is_demo)
+        self.assertEqual(legacy.stock_quantity, 0)
+        self.assertEqual(Product.objects.filter(sku__startswith="OBF-").count(), 100)
+        copy.refresh_from_db()
+        self.assertEqual(copy.data["home"]["featured_title"], "Featured care picks")
+        self.assertEqual(copy.data["home"]["custom_text"], "Keep this admin-edited text.")
+        self.assertEqual(copy.data["home"]["trust_products_title"], "Sourced catalog entries")
+        self.assertEqual(copy.data["shop"]["title"], "Personal-care & wellness essentials")
 
 
 class CheckoutSafetyTests(TestCase):
@@ -208,3 +350,47 @@ class CheckoutSafetyTests(TestCase):
         prescription = Prescription.objects.create(user=self.user, image="prescriptions/test.jpg")
         result = self.client.patch(f"/api/prescriptions/{prescription.id}/", {"status": "approved"}, format="json")
         self.assertEqual(result.status_code, 405)
+
+    @patch("core.signals.send_order_status_email")
+    def test_staff_order_status_changes_queue_customer_email(self, send_status):
+        self.client.force_authenticate(self.admin)
+        for status_value in (
+            Order.Status.PROCESSING,
+            Order.Status.SHIPPED,
+            Order.Status.OUT_FOR_DELIVERY,
+            Order.Status.DELIVERED,
+            Order.Status.DELAYED,
+            Order.Status.CANCELLED,
+        ):
+            order = Order.objects.create(
+                user=self.user,
+                shipping_address=self.address,
+                status=Order.Status.PLACED,
+                subtotal=Decimal("50.00"),
+                tax_amount=Decimal("2.50"),
+                shipping_amount=Decimal("0.00"),
+                total_amount=Decimal("52.50"),
+            )
+            PaymentTransaction.objects.create(
+                order=order,
+                amount=order.total_amount,
+                status=PaymentTransaction.Status.SUCCESS,
+            )
+            send_status.reset_mock()
+
+            with self.captureOnCommitCallbacks(execute=True):
+                response = self.client.patch(
+                    f"/api/orders/{order.id}/",
+                    {
+                        "status": status_value,
+                        "tracking_number": "TRACK-123",
+                        "tracking_url": "https://courier.example/track/123",
+                        "status_note": "Updated by the pharmacy team.",
+                    },
+                    format="json",
+                )
+
+            self.assertEqual(response.status_code, 200, response.data)
+            send_status.assert_called_once()
+            self.assertEqual(send_status.call_args.args[1], status_value)
+            self.assertEqual(response.data["tracking_url"], "https://courier.example/track/123")

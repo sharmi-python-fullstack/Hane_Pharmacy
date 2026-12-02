@@ -4,10 +4,13 @@ import { useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import api, { endpointError, getAll } from '../services/api';
 import { getUser } from '../services/auth';
+import { updateSiteCopy } from '../services/siteCopy';
+import { imageFor } from '../components/ProductCard';
 import './AdminEditor.css';
+import './OrderLifecycle.css';
 
 const configs = {
-  products: { label: 'Products', icon: Package, fields: ['name', 'sku', 'price', 'stock_quantity', 'product_type'], sample: { name: 'New wellness product', sku: 'HANE-NEW', price: 99, mrp: 125, stock_quantity: 25, product_type: 'otc', description: 'Product description', image_url: 'https://placehold.co/600x600/ECFDF5/0F766E?text=Hane+Care', active_salt_ids: [] } },
+  products: { label: 'Products', icon: Package, fields: ['image_url', 'name', 'sku', 'price', 'stock_quantity', 'product_type', 'is_demo', 'source_url', 'image_license'], sample: { name: 'New wellness product', sku: 'HANE-NEW', price: 99, mrp: 125, stock_quantity: 25, product_type: 'wellness', is_demo: false, description: 'Product description', image_url: '', source_url: '', image_license: '', active_salt_ids: [] } },
   salts: { label: 'Active salts', icon: ShieldCheck, fields: ['name', 'slug', 'common_uses'], sample: { name: 'New active salt', common_uses: 'Managed safety note', safety_notes: 'Confirm interactions with a pharmacist.' } },
   categories: { label: 'Categories', icon: Boxes, fields: ['name', 'slug', 'is_active', 'sort_order'], sample: { name: 'New category', description: 'Category description', image_url: 'https://placehold.co/900x500/ECFDF5/0F766E?text=Hane', icon: 'HeartPulse', is_active: true } },
   brands: { label: 'Brands', icon: Image, fields: ['name', 'slug', 'offer_text', 'is_featured'], sample: { name: 'New brand', logo_url: 'https://placehold.co/360x180/ECFDF5/0F766E?text=Brand', offer_text: 'Up to 10% off', is_featured: true } },
@@ -79,6 +82,7 @@ export default function Admin() {
       const payload = editorMode === 'json' ? JSON.parse(raw) : buildDraft();
       const id = editor ? keyFor(tab, editor) : null;
       if (editor) await api.patch(`/${tab}/${id}/`, payload); else await api.post(`/${tab}/`, payload);
+      if (tab === 'content' && payload.key === 'site-copy') updateSiteCopy(payload.data);
       toast.success(editor ? 'Saved changes' : 'Created record'); setEditor(null); setRaw(''); load();
     } catch (error) { toast.error(error instanceof SyntaxError ? 'Enter valid JSON in every structured field.' : endpointError(error)); }
   };
@@ -92,9 +96,16 @@ export default function Admin() {
   const approveOrder = async order => {
     try { await api.post(`/orders/${order.id}/approve_prescription/`); toast.success('Order prescription approved.'); load(); } catch (error) { toast.error(endpointError(error)); }
   };
+  const saveOrder = async (order, payload) => {
+    try {
+      await api.patch(`/orders/${order.id}/`, payload);
+      toast.success('Order update saved. A status notification is attempted when the status changes.');
+      await load();
+    } catch (error) { toast.error(endpointError(error)); }
+  };
   return <div className="admin-shell">
     <aside className="admin-side"><div><b>HANE</b><small>OPERATIONS</small></div><button onClick={() => setTab('dashboard')} className={tab === 'dashboard' ? 'active' : ''}><LayoutDashboard/> Dashboard</button>{tabs.filter(key => !pharmacist || ['orders', 'prescriptions'].includes(key)).map(key => { const Icon = configs[key]?.icon || ShieldCheck; return <button key={key} onClick={() => setTab(key)} className={tab === key ? 'active' : ''}><Icon/>{configs[key]?.label || 'Rx approval'}</button>; })}</aside>
-    <main className="admin-main"><header><div><span className="eyebrow">HANE PHARMACY ADMIN</span><h1>{tab === 'dashboard' ? 'Operations overview' : tab === 'prescriptions' ? 'Pharmacist prescription queue' : config.label}</h1></div><div><button className="outline-btn" onClick={load}><RefreshCw/> Refresh</button>{!pharmacist && config?.sample && Object.keys(config.sample).length > 0 && <button className="primary-btn" onClick={() => openEditor(null)}><Plus/> Create</button>}</div></header>{tab === 'dashboard' ? <Dashboard data={dashboard}/> : tab === 'prescriptions' ? <PrescriptionQueue rows={prescriptions} review={review}/> : <Manager config={config} rows={rows} edit={openEditor} remove={remove} pharmacist={pharmacist} approveOrder={approveOrder}/>}</main>
+    <main className="admin-main"><header><div><span className="eyebrow">HANE PHARMACY ADMIN</span><h1>{tab === 'dashboard' ? 'Operations overview' : tab === 'prescriptions' ? 'Pharmacist prescription queue' : config.label}</h1></div><div><button className="outline-btn" onClick={load}><RefreshCw/> Refresh</button>{!pharmacist && config?.sample && Object.keys(config.sample).length > 0 && <button className="primary-btn" onClick={() => openEditor(null)}><Plus/> Create</button>}</div></header>{tab === 'dashboard' ? <Dashboard data={dashboard}/> : tab === 'prescriptions' ? <PrescriptionQueue rows={prescriptions} review={review}/> : <Manager config={config} rows={rows} edit={openEditor} remove={remove} pharmacist={pharmacist} approveOrder={approveOrder} saveOrder={saveOrder}/>}</main>
     {raw && (
       <div className="editor-overlay">
         <section>
@@ -102,7 +113,7 @@ export default function Admin() {
             <h2>{editor ? 'Edit' : 'Create'} {config.label}</h2>
             <button onClick={() => setRaw('')}>×</button>
           </header>
-          <p>Manage text, prices, flags, and image URLs in the form. Uploaded files are managed through Django admin.</p>
+          <p>{tab === 'products' ? 'Review product identity, packaging/image rights, price, tax, and stock before sale. Demo listings remain blocked from checkout until you clear is_demo after review.' : 'Manage text, prices, flags, and image URLs in the form. Uploaded files are managed through Django admin.'}</p>
           <div className="editor-mode">
             <button className={editorMode === 'fields' ? 'active' : ''} disabled={editorMode === 'fields'} onClick={showFieldEditor}>Form fields</button>
             <button className={editorMode === 'json' ? 'active' : ''} disabled={editorMode === 'json'} onClick={showJsonEditor}>Advanced JSON</button>
@@ -149,7 +160,7 @@ export default function Admin() {
                     {(field === 'image_url' || field === 'logo_url') && typeof value === 'string' && value && (
                       <img
                         className="editor-image-preview"
-                        src={value}
+                        src={field === 'image_url' ? imageFor({ image_url: value }) : value}
                         alt="Image preview"
                         onError={event => { event.currentTarget.style.display = 'none'; }}
                       />
@@ -173,8 +184,55 @@ function Dashboard({ data }) {
   return <><div className="metric-grid">{[['Revenue', `₹${Number(data.revenue).toFixed(2)}`], ['Orders', data.orders], ['Customers', data.customers], ['Low stock', data.low_stock.length]].map(([label, value]) => <article key={label}><span>{label}</span><b>{value}</b></article>)}</div><section className="admin-card"><h2>Demand forecast — next 30 days</h2><div className="forecast">{data.forecast.map(item => <div key={item.product}><span style={{ height: `${Math.min(100, 20 + item.forecast_next_30_days * 8)}%` }}/><b>{item.forecast_next_30_days}</b><small>{item.product}</small></div>)}</div></section><section className="admin-card"><h2>Low stock alerts</h2>{data.low_stock.length ? <div className="admin-table">{data.low_stock.map(product => <p key={product.id}><b>{product.name}</b><span>{product.stock_quantity} units left</span></p>)}</div> : <p>All active products have healthy stock.</p>}</section></>;
 }
 
-function Manager({ config, rows, edit, remove, pharmacist, approveOrder }) {
-  return <section className="admin-card"><p className="admin-hint">{config.readOnly ? 'Review customer conversations saved from the website chatbot.' : 'Manage records directly from the store database.'}</p><div className="table-scroll"><table><thead><tr>{config.fields.map(field => <th key={field}>{field.replaceAll('_', ' ')}</th>)}<th>Actions</th></tr></thead><tbody>{rows.map(row => <tr key={row.id || row.slug || row.key}>{config.fields.map(field => <td key={field}>{typeof row[field] === 'object' ? JSON.stringify(row[field]) : String(row[field] ?? '—')}</td>)}<td>{!pharmacist && !config.readOnly && config.label !== 'Payments' && <><button onClick={() => edit(row)} aria-label="Edit"><Edit3 size={16}/></button><button className="danger" onClick={() => remove(row)} aria-label="Delete"><Trash2 size={16}/></button></>}{config.label === 'Orders' && row.status === 'pending_rx' && <button onClick={() => approveOrder(row)}>Approve order Rx</button>}</td></tr>)}</tbody></table></div>{!rows.length && <p>No records here yet.</p>}</section>;
+function Manager({ config, rows, edit, remove, pharmacist, approveOrder, saveOrder }) {
+  const isOrders = config.label === 'Orders';
+  return <section className="admin-card">
+    <p className="admin-hint">{config.readOnly ? 'Review customer conversations saved from the website chatbot.' : isOrders ? 'Update order fulfilment here. Customers receive status emails when the status changes.' : 'Manage records directly from the store database.'}</p>
+    <div className="table-scroll">
+      <table>
+        <thead><tr>{config.fields.map(field => <th key={field}>{field.replaceAll('_', ' ')}</th>)}<th>Actions</th>{isOrders && <th>Fulfilment</th>}</tr></thead>
+        <tbody>{rows.map(row => <tr key={row.id || row.slug || row.key}>
+          {config.fields.map(field => <td key={field}>
+            {field === 'image_url' && row[field] ? <img className="admin-product-thumbnail" src={imageFor({ image_url: row[field] })} alt={row.name || 'Product image'}/> :
+              field === 'source_url' && row[field] ? <a href={row[field]} target="_blank" rel="noopener noreferrer">Source entry</a> :
+                field === 'is_demo' ? (row[field] ? 'Demo only' : 'No') :
+                  typeof row[field] === 'object' ? JSON.stringify(row[field]) : String(row[field] ?? '—')}
+          </td>)}
+          <td>{!pharmacist && !config.readOnly && config.label !== 'Payments' && <><button onClick={() => edit(row)} aria-label="Edit"><Edit3 size={16}/></button><button className="danger" onClick={() => remove(row)} aria-label="Delete"><Trash2 size={16}/></button></>}{isOrders && row.status === 'pending_rx' && <button onClick={() => approveOrder(row)}>Approve order Rx</button>}</td>
+          {isOrders && <td><OrderLifecycleEditor key={`${row.id}-${row.updated_at}`} order={row} onSave={saveOrder}/></td>}
+        </tr>)}</tbody>
+      </table>
+    </div>
+    {!rows.length && <p>No records here yet.</p>}
+  </section>;
+}
+
+function OrderLifecycleEditor({ order, onSave }) {
+  const [saving, setSaving] = useState(false);
+  const [values, setValues] = useState({
+    status: order.status,
+    tracking_number: order.tracking_number || '',
+    tracking_url: order.tracking_url || '',
+    status_note: order.status_note || '',
+  });
+  const set = (key, value) => setValues(current => ({ ...current, [key]: value }));
+  const save = async () => {
+    setSaving(true);
+    try { await onSave(order, values); } finally { setSaving(false); }
+  };
+  return <div className="order-lifecycle">
+    <label>Status<select value={values.status} onChange={event => set('status', event.target.value)}>
+      {[
+        ['placed', 'Order placed'], ['pending_rx', 'Pending pharmacist approval'], ['processing', 'Processing'],
+        ['shipped', 'Shipped'], ['out_for_delivery', 'Out for delivery'], ['delivered', 'Delivered'],
+        ['delayed', 'Delayed'], ['cancelled', 'Cancelled'],
+      ].map(([value, label]) => <option value={value} key={value}>{label}</option>)}
+    </select></label>
+    <label>Tracking number<input value={values.tracking_number} onChange={event => set('tracking_number', event.target.value)}/></label>
+    <label>Tracking link<input type="url" value={values.tracking_url} onChange={event => set('tracking_url', event.target.value)} placeholder="https://..."/></label>
+    <label>Customer note<textarea rows="2" value={values.status_note} onChange={event => set('status_note', event.target.value)}/></label>
+    <button className="primary-btn" type="button" disabled={saving} onClick={save}>{saving ? 'Saving…' : 'Save update'}</button>
+  </div>;
 }
 
 function PrescriptionQueue({ rows, review }) {

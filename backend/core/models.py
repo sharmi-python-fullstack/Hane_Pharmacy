@@ -194,6 +194,12 @@ class Product(TimeStampedModel):
     low_stock_threshold = models.PositiveIntegerField(default=10)
     image = models.ImageField(upload_to="products/", blank=True, null=True)
     image_url = models.URLField(blank=True)
+    source_url = models.URLField(blank=True, help_text="Product source page used for catalog attribution")
+    image_license = models.CharField(max_length=80, blank=True)
+    is_demo = models.BooleanField(
+        default=False,
+        help_text="Demo or unverified listings cannot be purchased until reviewed by an admin.",
+    )
     is_active = models.BooleanField(default=True)
     is_featured = models.BooleanField(default=False)
     is_trending = models.BooleanField(default=False)
