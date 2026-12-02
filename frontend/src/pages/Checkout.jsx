@@ -4,6 +4,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import api, { endpointError } from '../services/api';
 import { notifyCartCountChange } from '../services/storeState';
+import PrescriptionUploadForm from '../components/PrescriptionUploadForm';
 
 const emptyAddress = { full_name: '', phone: '', line1: '', line2: '', city: '', state: '', postal_code: '', country: 'India' };
 
@@ -199,7 +200,11 @@ export default function Checkout() {
                 <option value="">Select uploaded prescription</option>
                 {prescriptions.map(item => <option value={item.id} key={item.id}>{item.created_at.slice(0, 10)} — {item.status}</option>)}
               </select>
-              <Link to="/account?tab=prescriptions" className="text-link">Upload a new prescription</Link>
+              <PrescriptionUploadForm onUploaded={prescription => {
+                setPrescriptions(current => [prescription, ...current.filter(item => item.id !== prescription.id)]);
+                setSelectedRx(String(prescription.id));
+              }}/>
+              <Link to="/account?tab=prescriptions" className="text-link">Manage prescriptions</Link>
             </section>
           )}
           <section className="checkout-card">
