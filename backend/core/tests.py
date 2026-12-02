@@ -221,6 +221,23 @@ class CustomerCommunicationTests(TestCase):
         parse.assert_called_once()
         self.assertIn(parse.call_args.args[0].name, response.data["image"])
 
+    @patch("core.views.PrescriptionSerializer.save", side_effect=OSError("storage unavailable"))
+    def test_prescription_storage_failure_logs_traceback(self, _save):
+        from PIL import Image
+
+        image_buffer = BytesIO()
+        Image.new("RGB", (2, 2), color="white").save(image_buffer, format="PNG")
+        image = SimpleUploadedFile("prescription.png", image_buffer.getvalue(), content_type="image/png")
+        self.client.force_authenticate(self.user)
+        self.client.raise_request_exception = False
+
+        with self.assertLogs("core.views", level="ERROR") as captured:
+            response = self.client.post("/api/prescriptions/", {"image": image}, format="multipart")
+
+        self.assertEqual(response.status_code, 500)
+        self.assertIn("Prescription file storage failed", captured.output[0])
+        self.assertTrue(any("Traceback" in line for line in captured.output))
+
     @patch("pytesseract.image_to_string", side_effect=RuntimeError("OCR timed out"))
     def test_prescription_upload_completes_when_ocr_times_out(self, image_to_string):
         from PIL import Image

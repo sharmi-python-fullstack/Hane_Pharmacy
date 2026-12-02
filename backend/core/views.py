@@ -314,10 +314,21 @@ class PrescriptionViewSet(viewsets.ModelViewSet):
         return qs if self.request.user.is_staff_member else qs.filter(user=self.request.user)
 
     def perform_create(self, serializer):
-        prescription = serializer.save(user=self.request.user, status=Prescription.Status.PROCESSING)
-        output = parse_prescription(prescription.image)
-        prescription.ocr_text, prescription.parsed_medicines, prescription.status = output["ocr_text"], output["matches"], Prescription.Status.PENDING
-        prescription.save(update_fields=["ocr_text", "parsed_medicines", "status", "updated_at"])
+        try:
+            prescription = serializer.save(user=self.request.user, status=Prescription.Status.PROCESSING)
+        except Exception:
+            logger.exception("Prescription file storage failed for user_id=%s", self.request.user.pk)
+            raise
+
+        try:
+            output = parse_prescription(prescription.image)
+            prescription.ocr_text = output["ocr_text"]
+            prescription.parsed_medicines = output["matches"]
+            prescription.status = Prescription.Status.PENDING
+            prescription.save(update_fields=["ocr_text", "parsed_medicines", "status", "updated_at"])
+        except Exception:
+            logger.exception("Prescription post-upload processing failed for user_id=%s", self.request.user.pk)
+            raise
 
     @action(detail=True, methods=["post"], permission_classes=[IsPharmacistOrAdmin])
     @transaction.atomic
