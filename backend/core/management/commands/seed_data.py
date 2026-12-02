@@ -64,14 +64,18 @@ class Command(BaseCommand):
                 number = base_index * len(packs) + pack_index + 1
                 title = f"DEMO {name} - {pack}"
                 price = Decimal(45 + (number * 13) % 480)
+                image_url = f"/products/hane-{number:03d}.svg"
                 product, new_product = Product.objects.get_or_create(sku=f"HANE-{number:03d}", defaults={
                     "name": title, "category": categories[category], "brand": brands[brand], "product_type": product_type,
                     "strength": "", "dosage_form": "", "pack_size": pack,
                     "description": "DEMONSTRATION ITEM ONLY. This is fictional catalog data, not a product listing or medical information. Do not use for dispensing.",
                     "usage_instructions": "", "warnings": "Demonstration data only. No clinical information has been verified.",
                     "price": price, "mrp": (price * Decimal("1.25")).quantize(Decimal(".01")), "tax_rate": Decimal("5.00"), "stock_quantity": 15 + (number * 7) % 120,
-                    "image_url": image_sets[category], "is_active": True, "is_featured": number <= 24, "is_trending": number % 4 == 0, "rating": Decimal("0.0"), "review_count": 0,
+                    "image_url": image_url, "is_active": True, "is_featured": number <= 24, "is_trending": number % 4 == 0, "rating": Decimal("0.0"), "review_count": 0,
                 })
+                if not new_product and product.image_url != image_url:
+                    product.image_url = image_url
+                    product.save(update_fields=["image_url", "updated_at"])
                 # Seed only a catalog-safe salt reference; strength remains blank until professionally verified.
                 if salt in salts:
                     product.active_salts.set([salts[salt]])
