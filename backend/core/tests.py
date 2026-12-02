@@ -1,10 +1,31 @@
 from decimal import Decimal
+from io import StringIO
 from unittest.mock import patch
 
-from django.test import TestCase
+from django.core.management import call_command
+from django.test import SimpleTestCase, TestCase, override_settings
 from rest_framework.test import APIClient
 
 from .models import Cart, CartItem, Category, Order, Prescription, Product, User
+
+
+class HealthCheckTests(SimpleTestCase):
+    def test_health_endpoint_returns_service_status(self):
+        response = self.client.get("/api/health/")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"status": "ok", "service": "hane-pharmacy-api"})
+
+
+class SeedDataProductionSafetyTests(TestCase):
+    @override_settings(DEBUG=False)
+    def test_seed_does_not_create_predictable_demo_accounts_in_production(self):
+        output = StringIO()
+        call_command("seed_data", stdout=output)
+
+        self.assertFalse(User.objects.filter(email="admin@hanepharmacy.test").exists())
+        self.assertNotIn("HaneDemo@123", output.getvalue())
+        self.assertEqual(Product.objects.get(sku="HANE-001").image_url, "/products/hane-001.svg")
 
 
 class CheckoutSafetyTests(TestCase):

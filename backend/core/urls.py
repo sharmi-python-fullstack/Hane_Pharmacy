@@ -1,3 +1,4 @@
+from django.http import JsonResponse
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 from rest_framework_simplejwt.views import TokenObtainPairView
@@ -26,6 +27,7 @@ router.register("newsletter-subscribers", NewsletterManagementViewSet, basename=
 router.register("payments", PaymentViewSet, basename="payment")
 
 urlpatterns = [
+    path("health/", lambda request: JsonResponse({"status": "ok", "service": "hane-pharmacy-api"})),
     path("auth/login/", TokenObtainPairView.as_view()),
     path("auth/send-register-otp/", SendRegisterOTPView.as_view()), path("auth/verify-register-otp/", VerifyRegisterOTPView.as_view()),
     path("auth/forgot-password/", ForgotPasswordView.as_view()), path("auth/reset-password/", ResetPasswordView.as_view()), path("auth/me/", MeView.as_view()),

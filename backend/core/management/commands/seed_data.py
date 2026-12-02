@@ -1,5 +1,6 @@
 from decimal import Decimal
 
+from django.conf import settings
 from django.core.management.base import BaseCommand
 
 from core.models import (ActiveSalt, Category, Coupon, DrugInteraction, HeroBanner, MedicalBrand,
@@ -7,7 +8,7 @@ from core.models import (ActiveSalt, Category, Coupon, DrugInteraction, HeroBann
 
 
 class Command(BaseCommand):
-    help = "Seed Hane Pharmacy with 100 catalog products, images, offers, CMS content, brands, and test accounts."
+    help = "Seed Hane Pharmacy with demo products, images, offers, CMS content, and local test accounts."
 
     def handle(self, *args, **options):
         image_sets = {
@@ -95,9 +96,13 @@ class Command(BaseCommand):
         for key, (page, title, body, data) in cms.items():
             SiteContentCMS.objects.get_or_create(key=key, defaults={"page": page, "title": title, "body": body, "data": data, "is_published": True})
 
-        accounts = [("admin@hanepharmacy.test", "Admin", User.Role.ADMIN, True, True), ("pharmacist@hanepharmacy.test", "Pharmacist", User.Role.PHARMACIST, True, False), ("customer@hanepharmacy.test", "Customer", User.Role.CUSTOMER, False, False)]
-        for email, first_name, role, staff, superuser in accounts:
-            user, was_created = User.objects.get_or_create(email=email, defaults={"first_name": first_name, "role": role, "is_email_verified": True, "is_staff": staff, "is_superuser": superuser})
-            if was_created: user.set_password("HaneDemo@123"); user.save()
-        self.stdout.write(self.style.SUCCESS(f"Seeded or retained {created} demo product records, {len(categories)} categories, {len(brands)} demo brands. Test password: HaneDemo@123"))
+        if settings.DEBUG:
+            accounts = [("admin@hanepharmacy.test", "Admin", User.Role.ADMIN, True, True), ("pharmacist@hanepharmacy.test", "Pharmacist", User.Role.PHARMACIST, True, False), ("customer@hanepharmacy.test", "Customer", User.Role.CUSTOMER, False, False)]
+            for email, first_name, role, staff, superuser in accounts:
+                user, was_created = User.objects.get_or_create(email=email, defaults={"first_name": first_name, "role": role, "is_email_verified": True, "is_staff": staff, "is_superuser": superuser})
+                if was_created: user.set_password("HaneDemo@123"); user.save()
+            self.stdout.write(self.style.SUCCESS(f"Seeded or retained {created} demo product records, {len(categories)} categories, {len(brands)} demo brands. Test password: HaneDemo@123"))
+        else:
+            self.stdout.write(self.style.SUCCESS(f"Seeded or retained {created} demo product records, {len(categories)} categories, {len(brands)} demo brands."))
+            self.stdout.write(self.style.WARNING("DEBUG=False: predictable local test accounts were not created."))
         self.stdout.write(self.style.WARNING("Demo catalog data is not clinically verified and must not be used for real dispensing."))
