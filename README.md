@@ -8,6 +8,7 @@ Hane Pharmacy is a full-stack online pharmacy and wellness e-commerce project. I
 - 12 required storefront pages: Home, Shop, product detail, categories, Cart, Checkout, Auth, Account, Tracking, Contact, About/FAQ, Privacy, Terms, plus newsletter unsubscribe.
 - Database-backed CMS: hero banners, medical brands and logos, categories, products/images/prices/stock/salts, coupons, FAQ/About/Contact/legal content, footer text and social links. These can be changed from the React admin JSON editor or Django admin.
 - Fully modelled cart/order/payment flow; tax/shipping/coupon calculation; Razorpay order creation and signature verification; payment records; stock decrement.
+- Saved products are available from the header heart and persist in the current browser; cart counts update immediately, and route changes return the view to the page top.
 - Email OTP registration and password reset; Brevo HTTP API or SMTP HTML delivery for welcome, order/payment confirmation, processing/shipping/delivery/cancellation/delay updates, newsletter subscription/unsubscribe, and abandoned carts.
 - Prescription upload/OCR hook, pharmacist approval workflow, duplicate salt/interaction warnings, salt alternative recommendations, symptom search, chat support, demand/refill foundations.
 - Admin dashboard for sales/orders/customers/low stock/forecast; CRUD access to content and catalog; order/status/payment/contact/newsletter/customer management; pharmacist prescription review queue.

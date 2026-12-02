@@ -1,0 +1,43 @@
+.saved-products > .eyebrow {
+  margin-bottom: 8px;
+}
+
+.saved-products h1 {
+  margin-top: 6px;
+  margin-bottom: 24px;
+}
+
+.saved-products .empty {
+  padding: 48px 20px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+}
+
+.saved-products .empty > svg {
+  color: #e11d48;
+  margin: 0 auto 12px;
+}
+
+.wish.is-saved {
+  color: #e11d48;
+}
+
+.wish.is-saved svg {
+  fill: currentColor;
+}
+
+.icon-button.is-saved {
+  color: #e11d48;
+}
+
+.icon-button.is-saved svg {
+  fill: #fce7f3;
+}
+
+.saved-icon.has-saved {
+  color: #e11d48;
+}
+
+.saved-icon.has-saved svg {
+  fill: #fce7f3;
+}
