@@ -1,5 +1,5 @@
 import { CheckCircle2, CreditCard, LockKeyhole, MapPin, ShieldCheck } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import api, { endpointError } from '../services/api';
@@ -90,6 +90,49 @@ export default function Checkout() {
     }
   };
 
+  const payRef = useRef(pay);
+  payRef.current = pay;
+
+  useEffect(() => {
+    if (!finished?.pending || !finished.id) return undefined;
+    let active = true;
+    let timeoutId;
+    let errorNotified = false;
+    const checkReview = async () => {
+      try {
+        const { data: order } = await api.get(`/orders/${finished.id}/`);
+        if (!active) return;
+        if (order.status === 'placed' && order.pharmacist_approved_at) {
+          setFinished({ ...order, pending: false, paymentPending: true });
+          toast.success('Prescription approved. Opening secure payment…');
+          await payRef.current(order);
+          return;
+        }
+        if (order.status === 'cancelled' && order.status_note?.startsWith('Prescription rejected:')) {
+          setFinished({ ...order, pending: false, rejected: true });
+          toast.error('The pharmacist could not approve this prescription. Check your email for next steps.');
+          return;
+        }
+        if (order.status !== 'pending_rx') {
+          setFinished({ ...order, pending: false });
+          return;
+        }
+      } catch (error) {
+        if (!active) return;
+        if (!errorNotified) {
+          toast.error(`Could not check review status: ${endpointError(error)}`);
+          errorNotified = true;
+        }
+      }
+      if (active) timeoutId = window.setTimeout(checkReview, 5000);
+    };
+    timeoutId = window.setTimeout(checkReview, 5000);
+    return () => {
+      active = false;
+      window.clearTimeout(timeoutId);
+    };
+  }, [finished?.id, finished?.pending]);
+
   const submit = async event => {
     event.preventDefault();
     if (!cart?.items.length) return;
@@ -118,25 +161,29 @@ export default function Checkout() {
 
   if (finished) {
     const waitingForPrescription = Boolean(finished.pending);
-    const paymentPending = !waitingForPrescription && !finished.paid;
+    const prescriptionRejected = Boolean(finished.rejected);
+    const paymentPending = !waitingForPrescription && !prescriptionRejected && !finished.paid;
     return (
       <div className="wrap page confirmation">
         <CheckCircle2/>
-        <h1>{waitingForPrescription ? 'Prescription review started' : finished.paid ? 'Payment successful' : 'Complete your payment'}</h1>
+        <h1>{waitingForPrescription ? 'Prescription review started' : prescriptionRejected ? 'Prescription not approved' : finished.paid ? 'Payment successful' : 'Complete your payment'}</h1>
         <p>
           Order <b>{finished.order_number}</b> has been created.{' '}
           {waitingForPrescription
-            ? 'We will email you after pharmacist approval.'
+            ? 'This page will check for the pharmacist’s decision. We will also email you with the result.'
+            : prescriptionRejected
+              ? 'The pending order was cancelled and its reserved stock released. Upload a clearer current prescription and place a new order.'
             : finished.paid
               ? 'Your payment is confirmed.'
               : 'Payment has not completed yet. Retry below to finish checkout.'}
         </p>
         <div className="confirmation-card">
           <span>Status</span>
-          <b>{waitingForPrescription ? 'Pending pharmacist approval' : finished.paid ? 'Paid successfully' : 'Awaiting payment'}</b>
+          <b>{waitingForPrescription ? 'Pending pharmacist approval' : prescriptionRejected ? 'Prescription not approved' : finished.paid ? 'Paid successfully' : 'Awaiting payment'}</b>
           <span>Total</span>
           <b>₹{Number(finished.total_amount).toFixed(2)}</b>
         </div>
+        {prescriptionRejected && <Link className="primary-btn" to="/account?tab=prescriptions">Upload another prescription</Link>}
         {paymentPending && (
           <button className="primary-btn" disabled={paymentStarting} onClick={() => pay(finished)}>
             {paymentStarting ? 'Opening secure payment…' : 'Retry payment'}

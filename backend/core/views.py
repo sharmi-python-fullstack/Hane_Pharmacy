@@ -7,7 +7,7 @@ from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
 from django.db import transaction
-from django.db.models import Q, Sum
+from django.db.models import F, Q, Sum
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import status, viewsets
@@ -23,7 +23,8 @@ from .ai_services import (cart_safety_check, chatbot_reply, parse_prescription, 
 from .email_service import (send_abandoned_cart_email, send_newsletter_welcome_email,
                             send_newsletter_unsubscribe_email,
                             send_order_confirmation_email, send_password_reset_otp_email,
-                            send_registration_otp_email, send_welcome_email)
+                            send_prescription_review_email, send_registration_otp_email,
+                            send_welcome_email)
 from .models import (ActiveSalt, Address, Cart, CartItem, Category, ChatLog, ContactMessage, Coupon, HeroBanner,
                      MedicalBrand, NewsletterSubscriber, Order, OrderItem, OTPVerification, PaymentTransaction,
                      Prescription, Product, ProductImage, SiteContentCMS, User)
@@ -319,10 +320,37 @@ class PrescriptionViewSet(viewsets.ModelViewSet):
         prescription.save(update_fields=["ocr_text", "parsed_medicines", "status", "updated_at"])
 
     @action(detail=True, methods=["post"], permission_classes=[IsPharmacistOrAdmin])
+    @transaction.atomic
     def review(self, request, pk=None):
         prescription = self.get_object(); decision = request.data.get("status")
         if decision not in {Prescription.Status.APPROVED, Prescription.Status.REJECTED}: return Response({"detail": "Use approved or rejected."}, status=400)
-        prescription.status = decision; prescription.pharmacist_notes = request.data.get("pharmacist_notes", ""); prescription.reviewed_by = request.user; prescription.reviewed_at = timezone.now(); prescription.save()
+        pharmacist_notes = request.data.get("pharmacist_notes", "")
+        if not isinstance(pharmacist_notes, str):
+            return Response({"pharmacist_notes": "Enter review notes as text."}, status=400)
+        prescription.status = decision; prescription.pharmacist_notes = pharmacist_notes; prescription.reviewed_by = request.user; prescription.reviewed_at = timezone.now(); prescription.save()
+        pending_orders = list(
+            Order.objects.select_for_update()
+            .filter(prescription=prescription, status=Order.Status.PENDING_RX, rx_approval_required=True)
+            .prefetch_related("items")
+        )
+        order_numbers = [order.order_number for order in pending_orders]
+        if decision == Prescription.Status.REJECTED:
+            note = prescription.pharmacist_notes.strip() or "The prescription did not meet review requirements."
+            for order in pending_orders:
+                for item in order.items.all():
+                    Product.objects.filter(pk=item.product_id).update(
+                        stock_quantity=F("stock_quantity") + item.quantity
+                    )
+                order.status = Order.Status.CANCELLED
+                order.status_note = f"Prescription rejected: {note}"
+                order.save(update_fields=["status", "status_note", "updated_at"])
+        transaction.on_commit(
+            lambda: send_prescription_review_email(
+                prescription,
+                decision == Prescription.Status.APPROVED,
+                order_numbers,
+            )
+        )
         return Response(self.get_serializer(prescription).data)
 
 

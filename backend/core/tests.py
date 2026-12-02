@@ -12,9 +12,11 @@ from rest_framework.test import APIClient
 
 from .ai_services import chatbot_reply
 from .email_service import (send_abandoned_cart_email, send_newsletter_unsubscribe_email,
-                            send_order_status_email, send_registration_otp_email)
+                            send_order_payment_ready_email, send_order_status_email,
+                            send_prescription_review_email, send_registration_otp_email)
 from .models import (Cart, CartItem, Category, ChatLog, NewsletterSubscriber, Order,
-                     PaymentTransaction, Prescription, Product, ProductImage, SiteContentCMS, User)
+                     OrderItem, PaymentTransaction, Prescription, Product, ProductImage,
+                     SiteContentCMS, User)
 
 
 class BrevoEmailDeliveryTests(SimpleTestCase):
@@ -49,6 +51,7 @@ class TransactionalEmailContentTests(SimpleTestCase):
             Status=Order.Status,
             order_number="HANE-260101-123456",
             tracking_url="https://courier.example/track/123",
+            total_amount=Decimal("52.50"),
             user=SimpleNamespace(email="customer@example.com"),
         )
 
@@ -75,6 +78,34 @@ class TransactionalEmailContentTests(SimpleTestCase):
             with self.subTest(status=status):
                 send_order_status_email(self.order, status)
                 self.assertIn(expected, send.call_args.args[2])
+
+    @override_settings(FRONTEND_URL="https://shop.example")
+    @patch("core.email_service._send")
+    def test_prescription_approval_email_links_to_payable_orders(self, send):
+        send_order_payment_ready_email(self.order)
+
+        subject, recipient, text, html = send.call_args.args
+        self.assertIn("Prescription approved", subject)
+        self.assertEqual(recipient, self.order.user.email)
+        self.assertIn("Pay now", text)
+        self.assertIn("https://shop.example/account?tab=orders", html)
+        self.assertIn("₹52.50", html)
+
+    @override_settings(FRONTEND_URL="https://shop.example")
+    @patch("core.email_service._send")
+    def test_prescription_rejection_email_includes_note_and_reupload_link(self, send):
+        prescription = SimpleNamespace(
+            user=SimpleNamespace(email="customer@example.com"),
+            pharmacist_notes="Image is unreadable",
+        )
+        send_prescription_review_email(prescription, False, [self.order.order_number])
+
+        subject, recipient, text, html = send.call_args.args
+        self.assertIn("not approved", subject)
+        self.assertEqual(recipient, prescription.user.email)
+        self.assertIn("Image is unreadable", text)
+        self.assertIn(self.order.order_number, text)
+        self.assertIn("https://shop.example/account?tab=prescriptions", html)
 
     @patch("core.email_service._send")
     def test_unsubscribe_confirmation_has_clear_message(self, send):
@@ -368,6 +399,96 @@ class CheckoutSafetyTests(TestCase):
         prescription = Prescription.objects.create(user=self.user, image="prescriptions/test.jpg")
         result = self.client.patch(f"/api/prescriptions/{prescription.id}/", {"status": "approved"}, format="json")
         self.assertEqual(result.status_code, 405)
+
+    def test_rejected_prescription_cancels_pending_order_restores_stock_and_emails(self):
+        prescription = Prescription.objects.create(user=self.user, image="prescriptions/rejected.jpg")
+        self.product.stock_quantity = 1
+        self.product.save(update_fields=["stock_quantity", "updated_at"])
+        order = Order.objects.create(
+            user=self.user,
+            shipping_address=self.address,
+            prescription=prescription,
+            status=Order.Status.PENDING_RX,
+            subtotal=Decimal("50.00"),
+            tax_amount=Decimal("0.00"),
+            shipping_amount=Decimal("49.00"),
+            total_amount=Decimal("99.00"),
+            rx_approval_required=True,
+        )
+        OrderItem.objects.create(
+            order=order,
+            product=self.product,
+            product_name=self.product.name,
+            sku=self.product.sku,
+            unit_price=self.product.price,
+            quantity=1,
+            subtotal=self.product.price,
+        )
+        self.client.force_authenticate(self.admin)
+
+        with patch("core.views.send_prescription_review_email") as send_review:
+            with patch("core.signals.send_order_status_email") as send_status:
+                with self.captureOnCommitCallbacks(execute=True):
+                    response = self.client.post(
+                        f"/api/prescriptions/{prescription.id}/review/",
+                        {"status": Prescription.Status.REJECTED, "pharmacist_notes": "Image is unreadable"},
+                        format="json",
+                    )
+
+        self.assertEqual(response.status_code, 200)
+        order.refresh_from_db()
+        self.product.refresh_from_db()
+        self.assertEqual(order.status, Order.Status.CANCELLED)
+        self.assertTrue(order.status_note.startswith("Prescription rejected:"))
+        self.assertEqual(self.product.stock_quantity, 2)
+        send_review.assert_called_once_with(prescription, False, [order.order_number])
+        send_status.assert_not_called()
+
+    def test_approved_prescription_emails_result(self):
+        prescription = Prescription.objects.create(user=self.user, image="prescriptions/approved.jpg")
+        self.client.force_authenticate(self.admin)
+
+        with patch("core.views.send_prescription_review_email") as send_review:
+            with self.captureOnCommitCallbacks(execute=True):
+                response = self.client.post(
+                    f"/api/prescriptions/{prescription.id}/review/",
+                    {"status": Prescription.Status.APPROVED, "pharmacist_notes": "Valid image"},
+                    format="json",
+                )
+
+        self.assertEqual(response.status_code, 200)
+        prescription.refresh_from_db()
+        self.assertEqual(prescription.status, Prescription.Status.APPROVED)
+        send_review.assert_called_once_with(prescription, True, [])
+
+    def test_approved_rx_order_sends_payment_ready_email(self):
+        prescription = Prescription.objects.create(
+            user=self.user,
+            image="prescriptions/approved.jpg",
+            status=Prescription.Status.APPROVED,
+        )
+        order = Order.objects.create(
+            user=self.user,
+            shipping_address=self.address,
+            prescription=prescription,
+            status=Order.Status.PENDING_RX,
+            subtotal=Decimal("50.00"),
+            tax_amount=Decimal("0.00"),
+            shipping_amount=Decimal("49.00"),
+            total_amount=Decimal("99.00"),
+            rx_approval_required=True,
+        )
+        self.client.force_authenticate(self.admin)
+
+        with patch("core.signals.send_order_payment_ready_email") as send_payment_ready:
+            with self.captureOnCommitCallbacks(execute=True):
+                response = self.client.post(f"/api/orders/{order.id}/approve_prescription/", {}, format="json")
+
+        self.assertEqual(response.status_code, 200)
+        order.refresh_from_db()
+        self.assertEqual(order.status, Order.Status.PLACED)
+        self.assertIsNotNone(order.pharmacist_approved_at)
+        send_payment_ready.assert_called_once_with(order)
 
     @patch("core.signals.send_order_status_email")
     def test_staff_order_status_changes_queue_customer_email(self, send_status):

@@ -87,6 +87,54 @@ def send_order_confirmation_email(order):
     return _send(f"Order {order.order_number} confirmed", order.user.email, f"Order {order.order_number} confirmed. Total: {_money(order.total_amount)}", _layout("Your order is confirmed", body))
 
 
+def send_prescription_review_email(prescription, approved, order_numbers=()):
+    pharmacist_notes = (prescription.pharmacist_notes or "").strip()
+    note = escape(pharmacist_notes or "No additional notes were provided.")
+    orders = ", ".join(escape(number) for number in order_numbers)
+    if approved:
+        title = "Your prescription was approved"
+        message = "A Hane pharmacist approved your uploaded prescription."
+        if orders:
+            message += f" Associated order(s) {orders} still need final order review before payment."
+        text = f"Your prescription was approved. {message}"
+    else:
+        title = "Your prescription was not approved"
+        message = "Please upload a clear, current prescription image and place a new order."
+        if orders:
+            message += f" Pending order(s) {orders} were cancelled and reserved stock was released."
+        text = f"Your prescription was not approved. {message} Pharmacist note: {pharmacist_notes or 'No additional notes were provided.'}"
+    body = (
+        f"<p>{escape(message)}</p><div class=\"card\"><strong>Pharmacist note:</strong> {note}</div>"
+        f"<p><a class=\"button\" href=\"{settings.FRONTEND_URL}/account?tab=prescriptions\">Manage prescriptions</a></p>"
+    )
+    return _send(
+        title,
+        prescription.user.email,
+        text,
+        _layout(title, body),
+    )
+
+
+def send_order_payment_ready_email(order):
+    orders_url = f"{settings.FRONTEND_URL}/account?tab=orders"
+    text = (
+        f"A Hane pharmacist approved order {order.order_number}. "
+        f"Sign in and select Pay now to complete your {_money(order.total_amount)} payment: {orders_url}"
+    )
+    body = (
+        f"<p>A pharmacist approved the prescription for order <strong>{escape(order.order_number)}</strong>.</p>"
+        f"<div class=\"card\"><strong>Amount due:</strong> {_money(order.total_amount)}</div>"
+        "<p>Sign in to Hane Pharmacy and select <strong>Pay now</strong> on this order to open secure Razorpay Checkout.</p>"
+        f"<p><a class=\"button\" href=\"{orders_url}\">Complete payment</a></p>"
+    )
+    return _send(
+        f"Prescription approved — payment ready for {order.order_number}",
+        order.user.email,
+        text,
+        _layout("Your prescription was approved", body),
+    )
+
+
 def send_payment_confirmation_email(order, payment):
     body = f"<p>Your payment for <strong>{escape(order.order_number)}</strong> was received securely.</p><div class=\"card\"><strong>Razorpay payment ID:</strong> {escape(payment.razorpay_payment_id)}<br><strong>Razorpay order ID:</strong> {escape(payment.razorpay_order_id or '')}<br><strong>Amount paid:</strong> {_money(payment.amount)}<br><strong>Method:</strong> {escape(payment.method or 'Razorpay')}<br><strong>Date:</strong> {timezone.localtime(payment.updated_at):%d %b %Y, %I:%M %p}</div>"
     return _send(f"Payment received for {order.order_number}", order.user.email, f"Payment {_money(payment.amount)} received for {order.order_number}.", _layout("Payment confirmed", body))

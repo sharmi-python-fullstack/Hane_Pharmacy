@@ -10,26 +10,33 @@ const ACCEPTED_EXTENSION = /\.(jpe?g|png|webp)$/i;
 export default function PrescriptionUploadForm({ onUploaded }) {
   const [file, setFile] = useState(null);
   const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState('');
   const fileInput = useRef(null);
 
   const chooseFile = event => {
     const selected = event.target.files?.[0];
     if (!selected) {
       setFile(null);
+      setUploadError('');
       return;
     }
     if (selected.size > MAX_FILE_SIZE) {
       event.target.value = '';
       setFile(null);
-      toast.error('Choose an image smaller than 10 MB.');
+      const message = 'Choose an image smaller than 10 MB.';
+      setUploadError(message);
+      toast.error(message);
       return;
     }
     if (!ACCEPTED_TYPES.has(selected.type) && !ACCEPTED_EXTENSION.test(selected.name)) {
       event.target.value = '';
       setFile(null);
-      toast.error('Use a JPG, PNG, or WebP image.');
+      const message = 'Use a JPG, PNG, or WebP image.';
+      setUploadError(message);
+      toast.error(message);
       return;
     }
+    setUploadError('');
     setFile(selected);
   };
 
@@ -37,15 +44,21 @@ export default function PrescriptionUploadForm({ onUploaded }) {
     if (!file || uploading) return;
     const formData = new FormData();
     formData.append('image', file, file.name);
+    setUploadError('');
     setUploading(true);
     try {
-      const { data } = await api.post('/prescriptions/', formData);
+      const { data } = await api.post('/prescriptions/', formData, { timeout: 60000 });
       setFile(null);
+      setUploadError('');
       if (fileInput.current) fileInput.current.value = '';
       await onUploaded?.(data);
       toast.success('Prescription uploaded for pharmacist review.');
     } catch (error) {
-      toast.error(endpointError(error));
+      const message = error?.code === 'ECONNABORTED'
+        ? 'Upload timed out. Check your prescription list before trying again.'
+        : endpointError(error);
+      setUploadError(message);
+      toast.error(message);
     } finally {
       setUploading(false);
     }
@@ -69,6 +82,7 @@ export default function PrescriptionUploadForm({ onUploaded }) {
       <button className="primary-btn" type="button" disabled={!file || uploading} onClick={upload}>
         {uploading ? 'Uploading…' : 'Upload'}
       </button>
+      {uploadError && <p role="alert" style={{ flexBasis: '100%', color: '#b91c1c', margin: 0 }}>{uploadError}</p>}
     </div>
   );
 }

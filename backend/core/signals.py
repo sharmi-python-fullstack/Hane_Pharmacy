@@ -3,7 +3,11 @@ from django.db.models.signals import post_save, pre_save
 from django.db import transaction
 from django.dispatch import receiver
 
-from .email_service import send_order_status_email, send_payment_confirmation_email
+from .email_service import (
+    send_order_payment_ready_email,
+    send_order_status_email,
+    send_payment_confirmation_email,
+)
 from .models import Order, PaymentTransaction
 
 logger = logging.getLogger(__name__)
@@ -24,7 +28,16 @@ def remember_prior_order_status(sender, instance, **kwargs):
 def notify_order_status_change(sender, instance, created, **kwargs):
     previous = getattr(instance, "_status_before_save", None)
     if not created and previous and previous != instance.status:
-        transaction.on_commit(lambda: send_order_status_email(instance, instance.status, instance.status_note))
+        if previous == Order.Status.PENDING_RX and instance.status == Order.Status.PLACED and instance.pharmacist_approved_at:
+            transaction.on_commit(lambda: send_order_payment_ready_email(instance))
+        elif (
+            previous == Order.Status.PENDING_RX
+            and instance.status == Order.Status.CANCELLED
+            and (instance.status_note or "").startswith("Prescription rejected:")
+        ):
+            return
+        else:
+            transaction.on_commit(lambda: send_order_status_email(instance, instance.status, instance.status_note))
 
 
 @receiver(pre_save, sender=PaymentTransaction)
