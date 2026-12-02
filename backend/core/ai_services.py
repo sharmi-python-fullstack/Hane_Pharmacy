@@ -7,9 +7,44 @@ from datetime import timedelta
 from django.db.models import Count, Q, Sum
 from django.utils import timezone
 
-from .models import DrugInteraction, Product
+from .models import DrugInteraction, Product, SiteContentCMS
 
 logger = logging.getLogger(__name__)
+
+FAQ_STOP_WORDS = {
+    "about", "are", "can", "do", "does", "for", "how", "i", "in", "is", "it",
+    "me", "my", "of", "on", "the", "to", "what", "when", "where", "which",
+    "with", "you", "your",
+}
+
+
+def _faq_answer(question):
+    query_tokens = {
+        word for word in re.findall(r"[a-z0-9]+", question.lower())
+        if len(word) > 2 and word not in FAQ_STOP_WORDS
+    }
+    if len(query_tokens) < 2:
+        return None
+
+    content = SiteContentCMS.objects.filter(key="about-us", is_published=True).only("data").first()
+    faqs = content.data.get("faqs", []) if content and isinstance(content.data, dict) else []
+    best_match = None
+    best_score = 0
+    for faq in faqs:
+        if not isinstance(faq, dict):
+            continue
+        faq_question = str(faq.get("q", ""))
+        faq_answer = str(faq.get("a", "")).strip()
+        faq_tokens = {
+            word for word in re.findall(r"[a-z0-9]+", faq_question.lower())
+            if len(word) > 2 and word not in FAQ_STOP_WORDS
+        }
+        overlap = len(query_tokens & faq_tokens)
+        score = overlap / max(1, min(len(query_tokens), len(faq_tokens)))
+        if faq_answer and overlap >= 2 and score >= 0.5 and score > best_score:
+            best_match = faq_answer
+            best_score = score
+    return best_match
 
 
 def parse_prescription(image_path):
@@ -102,6 +137,9 @@ def chatbot_reply(question):
     lower = question.lower()
     if any(word in lower for word in ["emergency", "chest pain", "suicide", "overdose"]):
         return "I can’t assess emergencies. Please contact local emergency services or a qualified medical professional right away."
+    faq_answer = _faq_answer(question)
+    if faq_answer:
+        return faq_answer
     if "prescription" in lower:
         return "You can upload a prescription from your cart or account. A pharmacist reviews prescription-only medicine before dispatch."
     if any(word in lower for word in ["delivery", "track", "order"]):

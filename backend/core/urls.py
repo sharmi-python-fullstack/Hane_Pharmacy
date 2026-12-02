@@ -6,9 +6,9 @@ from rest_framework_simplejwt.views import TokenObtainPairView
 from .views import (AddressViewSet, BannerViewSet, BrandViewSet, CMSViewSet, CartItemDetailView, CartSafetyView,
                     CartView, CategoryViewSet, ActiveSaltViewSet, ChatbotView, ConfigView, ContactViewSet, CouponViewSet, DashboardView,
                     ForgotPasswordView, MeView, NewsletterSubscribeView, NewsletterUnsubscribeView, OrderViewSet,
-                    PrescriptionViewSet, ProductViewSet, RazorpayCreateOrderView, RazorpayVerifyView, ResetPasswordView,
+                    PrescriptionViewSet, ProductImageViewSet, ProductViewSet, RazorpayCreateOrderView, RazorpayVerifyView, ResetPasswordView,
                     SendRegisterOTPView, SymptomSearchView, VerifyRegisterOTPView)
-from .views import NewsletterManagementViewSet, OrderTrackingView, PaymentViewSet, UserManagementViewSet
+from .views import ChatLogViewSet, NewsletterManagementViewSet, OrderTrackingView, PaymentViewSet, UserManagementViewSet
 
 router = DefaultRouter()
 router.register("products", ProductViewSet, basename="product")
@@ -16,6 +16,7 @@ router.register("categories", CategoryViewSet, basename="category")
 router.register("salts", ActiveSaltViewSet, basename="salt")
 router.register("brands", BrandViewSet, basename="brand")
 router.register("banners", BannerViewSet, basename="banner")
+router.register("product-images", ProductImageViewSet, basename="product-image")
 router.register("content", CMSViewSet, basename="content")
 router.register("addresses", AddressViewSet, basename="address")
 router.register("prescriptions", PrescriptionViewSet, basename="prescription")
@@ -25,6 +26,7 @@ router.register("coupons", CouponViewSet, basename="coupon")
 router.register("users", UserManagementViewSet, basename="user")
 router.register("newsletter-subscribers", NewsletterManagementViewSet, basename="newsletter-subscriber")
 router.register("payments", PaymentViewSet, basename="payment")
+router.register("chat-logs", ChatLogViewSet, basename="chat-log")
 
 urlpatterns = [
     path("health/", lambda request: JsonResponse({"status": "ok", "service": "hane-pharmacy-api"})),

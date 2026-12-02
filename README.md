@@ -8,9 +8,10 @@ Hane Pharmacy is a full-stack online pharmacy and wellness e-commerce project. I
 - 12 required storefront pages: Home, Shop, product detail, categories, Cart, Checkout, Auth, Account, Tracking, Contact, About/FAQ, Privacy, Terms, plus newsletter unsubscribe.
 - Database-backed CMS: hero banners, medical brands and logos, categories, products/images/prices/stock/salts, coupons, FAQ/About/Contact/legal content, footer text and social links. These can be changed from the React admin JSON editor or Django admin.
 - Fully modelled cart/order/payment flow; tax/shipping/coupon calculation; Razorpay order creation and signature verification; payment records; stock decrement.
-- Email OTP registration and password reset; Brevo SMTP HTML templates for welcome, order/payment confirmation, shipment/status updates, newsletter subscription/unsubscribe, and abandoned carts.
+- Email OTP registration and password reset; Brevo HTTP API or SMTP HTML delivery for welcome, order/payment confirmation, processing/shipping/delivery/cancellation/delay updates, newsletter subscription/unsubscribe, and abandoned carts.
 - Prescription upload/OCR hook, pharmacist approval workflow, duplicate salt/interaction warnings, salt alternative recommendations, symptom search, chat support, demand/refill foundations.
 - Admin dashboard for sales/orders/customers/low stock/forecast; CRUD access to content and catalog; order/status/payment/contact/newsletter/customer management; pharmacist prescription review queue.
+- Database-backed FAQ responses in the chatbot, searchable customer conversation history, and editable product gallery image URLs.
 
 ## Local quick start
 
@@ -36,6 +37,22 @@ If PowerShell blocks activation, run the interpreter explicitly instead:
 
 The seed creates **100 demonstration products**, categories, fictional demo brands, bundled product illustrations, banners and coupons. Product names and pricing are illustrative, and are not verified medicine records; ingredient and dosage data is intentionally omitted. Use a pharmacist-reviewed catalog and a reliable drug-interaction database before any real dispensing. Existing product records are preserved when the seed is rerun. The documented test accounts are created only when `DEBUG=True`; a production run (`DEBUG=False`) does not create accounts with the known demo password.
 
+### Uploaded media and database content
+
+The database stores the content fields and image URLs/file references; image bytes should live in object storage, not inside PostgreSQL. Local development uses Django's local media folder. For persistent Render uploads, create a Cloudinary account and set its `CLOUDINARY_URL` secret on the backend service. New image uploads through Django admin will then use Cloudinary storage. The React admin can manage image URLs for products, product galleries, banners, brands, categories, and CMS records. Existing locally stored files are not copied automatically; upload them again after configuring Cloudinary.
+
+### Run the frontend
+
+Open a second PowerShell terminal from the repository root:
+
+```powershell
+cd frontend
+npm ci
+npm run dev
+```
+
+Open the Vite URL shown in the terminal (normally `http://localhost:5173`). Keep the backend running in the first terminal.
+
 Test credentials (change or remove before public deployment):
 
 | Role | Email | Password |
@@ -44,11 +61,13 @@ Test credentials (change or remove before public deployment):
 | Pharmacist | `pharmacist@hanepharmacy.test` | `HaneDemo@123` |
 | Customer | `customer@hanepharmacy.test` | `HaneDemo@123` |
 
+For the local admin dashboard, sign in at `http://localhost:5173/auth`, then open `http://localhost:5173/admin`. The Django admin site is at `http://127.0.0.1:8000/django-admin/`. The demo admin credentials above work locally after `python manage.py seed_data` with `DEBUG=True`; they are not production credentials.
+
 ### 2. Configure Brevo
 
-1. In Brevo, verify a single sender email address (a Gmail address works; a custom domain is not required).
-2. Put Brevo’s SMTP login and SMTP key in `BREVO_SMTP_LOGIN` and `BREVO_SMTP_KEY`.
-3. Set `DEFAULT_FROM_EMAIL=Hane Pharmacy <your_verified_sender@gmail.com>`.
+1. In Brevo, verify a sender email address and create an API key.
+2. Set `BREVO_API_KEY` and `DEFAULT_FROM_EMAIL=Hane Pharmacy <your_verified_sender@gmail.com>`. The HTTP API is recommended for Render Free; if this key is set, it takes precedence over SMTP.
+3. If using a host that allows SMTP, leave `BREVO_API_KEY` empty and set the Brevo SMTP login/key in `BREVO_SMTP_LOGIN` and `BREVO_SMTP_KEY`.
 4. Test real delivery:
 
 ```powershell
@@ -92,27 +111,31 @@ Keep the connection string private; do not commit it or paste it into source fil
 1. Push the repository to GitHub (commands below).
 2. Create or sync a Blueprint from the repository's `render.yaml`. It manages the existing `Hane_Pharmacy` backend and `Hane_Pharmacy-1` static site.
 3. Create a separate PostgreSQL database for Hane (for example, a Neon project) and set its connection string as the backend's `DATABASE_URL` secret in Render. The Blueprint will not provision another Render database. Never point Hane at the unrelated `coursecontentgenerator` database.
-4. Enter the Brevo and Razorpay secrets in Render if those features are needed. Do not commit credentials. OpenAI is optional.
+4. Enter `BREVO_API_KEY`, `DEFAULT_FROM_EMAIL`, and Razorpay secrets in Render. To persist uploaded media, also set `CLOUDINARY_URL`; do not commit credentials. OpenAI is optional.
 5. After deployment, verify `https://hane-pharmacy.onrender.com/api/health/`, the product API, and the storefront. Before real sales, replace the demonstration catalog and placeholder legal, pharmacy, contact, and licensing content with reviewed information.
 
-Render Free web services sleep when idle and block SMTP ports 25, 465, and 587, so the current Brevo SMTP configuration will not send email from that plan. Check your database provider's backup, retention, and availability limits before relying on the service for real orders or prescriptions.
+Render Free web services sleep when idle and block SMTP ports 25, 465, and 587. Configure `BREVO_API_KEY` to send Brevo email through HTTPS from that plan; SMTP is only a fallback for hosts that permit it. Check your database provider's backup, retention, and availability limits before relying on the service for real orders or prescriptions.
 
 ## Git commands
 
+For an existing clone, commit and push your changes from the repository root:
+
 ```powershell
-git init
-git add .
-git commit -m "Build Hane Pharmacy full-stack ecommerce"
-git branch -M main
-git remote add origin https://github.com/YOUR_USERNAME/hane-pharmacy.git
-git push -u origin main
+git status --short
+git add -u
+git add .github\workflows\abandoned-cart-reminders.yml frontend\src\components\AnnouncementBar.css frontend\src\pages\ProductGallery.css frontend\src\pages\AdminEditor.css
+git status --short
+git commit -m "Complete pharmacy submission readiness"
+git push
 ```
 
-Never commit `.env`, payment keys, SMTP keys, the local database, or uploaded production prescriptions.
+Never commit `.env`, payment keys, `CLOUDINARY_URL`, SMTP keys, database URLs, or uploaded production prescriptions. Check `git status` before staging; do not stage unrelated local files.
 
 ## Submission checklist
 
-- [ ] Put real Brevo sender and Razorpay test keys in `.env`; run the SMTP test command.
+- [ ] Put a real Brevo API key and sender plus Razorpay test keys in `.env`; run the email test command.
+- [ ] Add GitHub Actions repository secrets `HANE_DATABASE_URL`, `DJANGO_SECRET_KEY`, `BREVO_API_KEY`, `DEFAULT_FROM_EMAIL`, and (if using uploads) `CLOUDINARY_URL` to enable the scheduled abandoned-cart workflow.
+- [ ] Set `CLOUDINARY_URL` in Render before relying on uploaded media across deploys.
 - [ ] Replace CMS legal/licence/contact placeholder text with your approved pharmacy details.
 - [ ] Create a production admin account and remove the documented demo accounts.
 - [ ] Test OTP, Rx upload/review, cart safety warning, payment success/failure, every email, unsubscribe link, status update, mobile layout, and all footer/nav links.

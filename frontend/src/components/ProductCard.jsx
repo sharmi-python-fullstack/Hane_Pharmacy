@@ -1,11 +1,15 @@
 import { Heart, Plus, ShieldCheck, Star } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
-import api, { endpointError } from '../services/api';
+import api, { API_URL, endpointError } from '../services/api';
 import { getUser } from '../services/auth';
 
 const fallback = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="500" height="500"><rect width="100%" height="100%" fill="#ecfdf5"/><text x="50%" y="50%" text-anchor="middle" dominant-baseline="middle" fill="#0f766e" font-family="Arial" font-weight="bold" font-size="28">Hane Care</text></svg>');
-export const imageFor = (item) => item?.image_url || item?.image || fallback;
+export const imageFor = (item) => {
+  const image = item?.image_url || item?.image;
+  if (!image) return fallback;
+  return image.startsWith('/media/') ? new URL(image, API_URL).toString() : image;
+};
 
 export default function ProductCard({ product, compact = false }) {
   const nav = useNavigate();

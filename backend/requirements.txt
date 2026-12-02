@@ -14,3 +14,4 @@ pytesseract>=0.3.13
 openai>=1.0
 gunicorn>=23.0
 whitenoise[brotli]>=6.8
+django-cloudinary-storage>=0.3.0

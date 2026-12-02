@@ -1,6 +1,10 @@
 """Centralised Brevo-backed transactional and marketing email service."""
+import json
 import logging
+from email.utils import parseaddr
 from html import escape
+from urllib.parse import urljoin
+from urllib.request import Request, urlopen
 
 from django.conf import settings
 from django.core.mail import EmailMultiAlternatives
@@ -14,8 +18,30 @@ def _money(value):
 
 
 def _send(subject, recipient, text, html):
-    """Send both plain-text and HTML alternatives and never break an order flow on SMTP failure."""
+    """Send email without allowing a delivery failure to break an order flow."""
     try:
+        if settings.BREVO_API_KEY:
+            sender_name, sender_email = parseaddr(settings.DEFAULT_FROM_EMAIL)
+            payload = {
+                "sender": {"name": sender_name or "Hane Pharmacy", "email": sender_email},
+                "to": [{"email": recipient}],
+                "subject": subject,
+                "textContent": text,
+                "htmlContent": html,
+            }
+            request = Request(
+                "https://api.brevo.com/v3/smtp/email",
+                data=json.dumps(payload).encode("utf-8"),
+                headers={
+                    "accept": "application/json",
+                    "api-key": settings.BREVO_API_KEY,
+                    "content-type": "application/json",
+                },
+                method="POST",
+            )
+            with urlopen(request, timeout=15) as response:
+                return response.status in (200, 201, 202)
+
         message = EmailMultiAlternatives(subject, text, settings.DEFAULT_FROM_EMAIL, [recipient])
         message.attach_alternative(html, "text/html")
         message.send(fail_silently=False)
@@ -68,15 +94,25 @@ def send_payment_confirmation_email(order, payment):
 
 def send_order_status_email(order, status, note=""):
     display = dict(order.Status.choices).get(status, status.replace("_", " ").title())
+    status_messages = {
+        order.Status.PROCESSING: "Our pharmacy team is preparing your order.",
+        order.Status.SHIPPED: "Your order has been handed to the courier.",
+        order.Status.OUT_FOR_DELIVERY: "Your order is out for delivery today.",
+        order.Status.DELIVERED: "Your order has been delivered. We hope everything arrived safely.",
+        order.Status.CANCELLED: "Your order has been cancelled.",
+        order.Status.DELAYED: "Your delivery is delayed. We are working to get it to you as soon as possible.",
+    }
     extra = ""
     if status == order.Status.CANCELLED:
         extra = "<p class=\"card\">This order has been cancelled. If a successful payment needs a refund, our team will contact you with the next steps.</p>"
     elif status == order.Status.DELAYED:
         extra = "<p class=\"card\">We are sorry this delivery is delayed. We are working to get it to you as soon as possible.</p>"
-    elif status == order.Status.SHIPPED and order.tracking_url:
+    elif status != order.Status.CANCELLED and order.tracking_url:
         extra = f"<p><a class=\"button\" href=\"{escape(order.tracking_url)}\">Open courier tracking</a></p>"
-    body = f"<p>Your order <strong>{escape(order.order_number)}</strong> is now <strong>{escape(display)}</strong>.</p>{f'<p>{escape(note)}</p>' if note else ''}{extra}<p><a class=\"button\" href=\"{settings.FRONTEND_URL}/track-order?order_id={order.order_number}\">View order tracking</a></p>"
-    return _send(f"Order {order.order_number}: {display}", order.user.email, f"Your order is {display}. Track it at {settings.FRONTEND_URL}/track-order?order_id={order.order_number}", _layout("Order update", body))
+    message = status_messages.get(status, f"Your order status is now {display}.")
+    body = f"<p>Your order <strong>{escape(order.order_number)}</strong> is now <strong>{escape(display)}</strong>.</p><p>{escape(message)}</p>{f'<p>{escape(note)}</p>' if note else ''}{extra}<p><a class=\"button\" href=\"{settings.FRONTEND_URL}/track-order?order_id={escape(order.order_number)}\">View order tracking</a></p>"
+    text = f"Order {order.order_number}: {display}. {message} {note} Track your order: {settings.FRONTEND_URL}/track-order?order_id={order.order_number}"
+    return _send(f"Order {order.order_number}: {display}", order.user.email, text, _layout("Order update", body))
 
 
 def send_newsletter_welcome_email(subscriber):
@@ -85,8 +121,28 @@ def send_newsletter_welcome_email(subscriber):
     return _send("You’re subscribed to Hane Pharmacy", subscriber.email, f"You’re subscribed. Unsubscribe: {url}", _layout("Thanks for subscribing", body))
 
 
+def _abandoned_cart_image_url(product):
+    image_url = product.image_url
+    backend_image = False
+    if not image_url and product.image:
+        image_url = product.image.url
+        backend_image = True
+    if not image_url:
+        return ""
+    if image_url.startswith("/media/"):
+        backend_image = True
+    base_url = settings.BACKEND_PUBLIC_URL if backend_image else settings.FRONTEND_URL
+    return urljoin(f"{base_url.rstrip('/')}/", image_url)
+
+
 def send_abandoned_cart_email(cart):
     items = cart.items.select_related("product")
-    rows = "".join(f"<tr><td>{f'<img src={escape(item.product.image_url)} width=45 alt=\"\">' if item.product.image_url else ''}</td><td>{escape(item.product.name)}</td><td>{item.quantity}</td><td>{_money(item.product.price)}</td></tr>" for item in items)
-    body = f"<p>Your Hane Pharmacy basket is still saved. Some items may have limited stock, so you can finish checkout whenever you’re ready.</p><table><thead><tr><th></th><th>Item</th><th>Qty</th><th>Price</th></tr></thead><tbody>{rows}</tbody></table><p><a class=\"button\" href=\"{settings.FRONTEND_URL}/cart\">Return to my cart</a></p>"
-    return _send("Your Hane Pharmacy cart is waiting", cart.user.email, f"You have {items.count()} item(s) saved. Finish checkout: {settings.FRONTEND_URL}/cart", _layout("Your care cart is saved", body))
+    rows = []
+    for item in items:
+        image_url = _abandoned_cart_image_url(item.product)
+        image_html = f'<img src="{escape(image_url)}" width="45" alt="{escape(item.product.name)}">' if image_url else ""
+        rows.append(f"<tr><td>{image_html}</td><td>{escape(item.product.name)}</td><td>{item.quantity}</td><td>{_money(item.product.price)}</td></tr>")
+    rows_html = "".join(rows)
+    checkout_url = f"{settings.FRONTEND_URL}/checkout"
+    body = f"<p>Your Hane Pharmacy basket is still saved. Some items may have limited stock, so you can finish checkout whenever you’re ready.</p><table><thead><tr><th></th><th>Item</th><th>Qty</th><th>Price</th></tr></thead><tbody>{rows_html}</tbody></table><p><a class=\"button\" href=\"{checkout_url}\">Continue to checkout</a></p>"
+    return _send("Your Hane Pharmacy cart is waiting", cart.user.email, f"You have {items.count()} item(s) saved. Continue checkout: {checkout_url}", _layout("Your care cart is saved", body))

@@ -25,12 +25,12 @@ from .email_service import (send_abandoned_cart_email, send_newsletter_welcome_e
                             send_registration_otp_email, send_welcome_email)
 from .models import (ActiveSalt, Address, Cart, CartItem, Category, ChatLog, ContactMessage, Coupon, HeroBanner,
                      MedicalBrand, NewsletterSubscriber, Order, OrderItem, OTPVerification, PaymentTransaction,
-                     Prescription, Product, SiteContentCMS, User)
+                     Prescription, Product, ProductImage, SiteContentCMS, User)
 from .permissions import IsAdminRole, IsPharmacistOrAdmin
 from .serializers import (ActiveSaltSerializer, AddressSerializer, CartItemSerializer, CartSerializer, CategorySerializer,
                           ChatLogSerializer, ContactMessageSerializer, CouponSerializer, HeroBannerSerializer,
                           MedicalBrandSerializer, NewsletterAdminSerializer, NewsletterSerializer, OrderSerializer, PasswordResetSerializer,
-                          PaymentTransactionSerializer, PrescriptionSerializer, ProductDetailSerializer,
+                          PaymentTransactionSerializer, PrescriptionSerializer, ProductDetailSerializer, ProductImageSerializer,
                           ProductListSerializer, SiteContentSerializer, UserAdminSerializer, UserSerializer)
 
 logger = logging.getLogger(__name__)
@@ -221,6 +221,12 @@ class BannerViewSet(viewsets.ModelViewSet):
 
     def get_permissions(self):
         return [IsAdminRole()] if self.action in {"create", "update", "partial_update", "destroy"} else [AllowAny()]
+
+
+class ProductImageViewSet(viewsets.ModelViewSet):
+    queryset = ProductImage.objects.select_related("product").order_by("product_id", "sort_order")
+    serializer_class = ProductImageSerializer
+    permission_classes = [IsAdminRole]
 
 
 class CMSViewSet(viewsets.ModelViewSet):
@@ -494,6 +500,12 @@ class ChatbotView(APIView):
         answer = chatbot_reply(question)
         ChatLog.objects.create(user=request.user if request.user.is_authenticated else None, session_id=request.data.get("session_id", ""), question=question, answer=answer, intent="faq")
         return Response({"answer": answer, "disclaimer": "Hane Pharmacy's assistant provides general information, not diagnosis or emergency care."})
+
+
+class ChatLogViewSet(viewsets.ReadOnlyModelViewSet):
+    queryset = ChatLog.objects.select_related("user").order_by("-created_at")
+    serializer_class = ChatLogSerializer
+    permission_classes = [IsAdminRole]
 
 
 class DashboardView(APIView):

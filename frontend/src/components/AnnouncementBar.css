@@ -1,0 +1,73 @@
+.top-strip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 7px 15px;
+}
+
+.top-strip-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  white-space: nowrap;
+}
+
+.top-strip-icon {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 auto;
+}
+
+.top-strip-delivery-icon {
+  animation: delivery-nudge 3s ease-in-out infinite;
+}
+
+.top-strip-offer-link {
+  color: inherit;
+  transition: opacity 180ms ease;
+}
+
+.top-strip-offer-link:hover {
+  opacity: 0.82;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.top-strip-offer-icon {
+  animation: offer-pulse 2.6s ease-in-out infinite;
+}
+
+.top-strip-divider {
+  opacity: 0.55;
+}
+
+@keyframes delivery-nudge {
+  0%, 78%, 100% { transform: translateX(0); }
+  84% { transform: translateX(2px); }
+  90% { transform: translateX(0); }
+}
+
+@keyframes offer-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.78; transform: scale(1.08); }
+}
+
+@media (max-width: 620px) {
+  .top-strip {
+    gap: 5px 10px;
+    padding: 8px 12px;
+    font-size: 10px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .top-strip-delivery-icon,
+  .top-strip-offer-icon {
+    animation: none;
+  }
+
+  .top-strip-offer-link {
+    transition: none;
+  }
+}
