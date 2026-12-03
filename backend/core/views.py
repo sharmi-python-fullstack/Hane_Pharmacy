@@ -166,7 +166,7 @@ class ProductViewSet(viewsets.ModelViewSet):
     def get_queryset(self):
         qs = super().get_queryset()
         if not (self.request.user.is_authenticated and self.request.user.is_staff_member):
-            qs = qs.filter(is_active=True)
+            qs = qs.filter(is_active=True, is_demo=False)
             if not razorpay_test_ready():
                 qs = qs.exclude(sku=Product.TEST_RX_SKU)
         params = self.request.query_params
