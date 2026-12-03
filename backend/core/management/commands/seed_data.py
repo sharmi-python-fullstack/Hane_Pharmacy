@@ -27,13 +27,7 @@ class Command(BaseCommand):
                 "description": "Fictional item for testing prescription review and Razorpay sandbox checkout. Use a sample image with fictional details. No medicine is supplied or dispatched.",
             },
         )
-        catalog_path = (
-            Path(__file__).resolve().parents[4]
-            / "frontend"
-            / "public"
-            / "products"
-            / "open-beauty-facts-catalog.json"
-        )
+        catalog_path = Path(__file__).resolve().parents[2] / "catalog" / "open-beauty-facts-catalog.json"
         with catalog_path.open(encoding="utf-8") as catalog_file:
             catalog = json.load(catalog_file)
         if len(catalog) != 100:
