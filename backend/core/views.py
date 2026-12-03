@@ -1,5 +1,6 @@
 import logging
 from decimal import Decimal, ROUND_HALF_UP
+from mimetypes import guess_type
 
 from django.conf import settings
 from django.contrib.auth.hashers import make_password
@@ -8,6 +9,7 @@ from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
 from django.db import transaction
 from django.db.models import F, Q, Sum
+from django.http import FileResponse, HttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import status, viewsets
@@ -27,7 +29,7 @@ from .email_service import (send_abandoned_cart_email, send_newsletter_welcome_e
                             send_welcome_email)
 from .models import (ActiveSalt, Address, Cart, CartItem, Category, ChatLog, ContactMessage, Coupon, HeroBanner,
                      MedicalBrand, NewsletterSubscriber, Order, OrderItem, OTPVerification, PaymentTransaction,
-                     Prescription, Product, ProductImage, SiteContentCMS, User)
+                     Prescription, PrescriptionImage, Product, ProductImage, SiteContentCMS, User, razorpay_test_ready)
 from .permissions import IsAdminRole, IsPharmacistOrAdmin
 from .serializers import (ActiveSaltSerializer, AddressSerializer, CartItemSerializer, CartSerializer, CategorySerializer,
                           ChatLogSerializer, ContactMessageSerializer, CouponSerializer, HeroBannerSerializer,
@@ -165,10 +167,15 @@ class ProductViewSet(viewsets.ModelViewSet):
         qs = super().get_queryset()
         if not (self.request.user.is_authenticated and self.request.user.is_staff_member):
             qs = qs.filter(is_active=True)
+            if not razorpay_test_ready():
+                qs = qs.exclude(sku=Product.TEST_RX_SKU)
         params = self.request.query_params
         search = params.get("search") or params.get("q")
         if search:
-            qs = qs.filter(Q(name__icontains=search) | Q(description__icontains=search) | Q(brand__name__icontains=search) | Q(active_salts__name__icontains=search)).distinct()
+            qs = qs.filter(Q(name__icontains=search) | Q(description__icontains=search) | Q(brand__name__icontains=search) | Q(category__name__icontains=search) | Q(active_salts__name__icontains=search)).distinct()
+        for flag in ("is_featured", "is_trending"):
+            if params.get(flag) == "true":
+                qs = qs.filter(**{flag: True})
         for param, field in [("category", "category__slug"), ("brand", "brand__slug"), ("type", "product_type")]:
             if params.get(param): qs = qs.filter(**{field: params[param]})
         if params.get("salt"):
@@ -270,7 +277,7 @@ class CartView(APIView):
         serializer.is_valid(raise_exception=True)
         product = serializer.validated_data["product"]
         quantity = serializer.validated_data["quantity"]
-        if product.is_demo:
+        if not product.can_purchase:
             return Response({"detail": "This demo catalog listing cannot be purchased until its details, price, tax, and stock are verified."}, status=400)
         if product.stock_quantity < quantity:
             return Response({"detail": "That quantity is not available."}, status=400)
@@ -290,7 +297,7 @@ class CartItemDetailView(APIView):
     def _item(self, request, pk): return get_object_or_404(CartItem, pk=pk, cart__user=request.user)
     def patch(self, request, pk):
         item = self._item(request, pk); qty = int(request.data.get("quantity", item.quantity))
-        if item.product.is_demo: return Response({"detail": "This demo catalog listing cannot be purchased until it has been verified."}, status=400)
+        if not item.product.can_purchase: return Response({"detail": "This product is unavailable for checkout."}, status=400)
         if qty < 1 or qty > item.product.stock_quantity: return Response({"detail": "Invalid quantity."}, status=400)
         item.quantity = qty; item.save(); item.cart.reminder_sent = False; item.cart.save(); return Response(CartItemSerializer(item).data)
     def delete(self, request, pk):
@@ -314,21 +321,45 @@ class PrescriptionViewSet(viewsets.ModelViewSet):
         return qs if self.request.user.is_staff_member else qs.filter(user=self.request.user)
 
     def perform_create(self, serializer):
+        upload = serializer.validated_data["image"]
+        upload.seek(0)
+        image_bytes = upload.read()
+        content_type = {"JPEG": "image/jpeg", "PNG": "image/png", "WEBP": "image/webp"}[upload.image.format]
         try:
-            prescription = serializer.save(user=self.request.user, status=Prescription.Status.PROCESSING)
+            with transaction.atomic():
+                prescription = serializer.save(user=self.request.user, image="", status=Prescription.Status.PENDING)
+                PrescriptionImage.objects.create(prescription=prescription, content=image_bytes, content_type=content_type)
         except Exception:
             logger.exception("Prescription file storage failed for user_id=%s", self.request.user.pk)
             raise
 
         try:
-            output = parse_prescription(prescription.image)
+            output = parse_prescription(image_bytes)
             prescription.ocr_text = output["ocr_text"]
             prescription.parsed_medicines = output["matches"]
-            prescription.status = Prescription.Status.PENDING
-            prescription.save(update_fields=["ocr_text", "parsed_medicines", "status", "updated_at"])
+            prescription.save(update_fields=["ocr_text", "parsed_medicines", "updated_at"])
         except Exception:
             logger.exception("Prescription post-upload processing failed for user_id=%s", self.request.user.pk)
-            raise
+
+    @action(detail=True, methods=["get"], url_path="image")
+    def download_image(self, request, pk=None):
+        prescription = self.get_object()
+        stored = PrescriptionImage.objects.filter(prescription=prescription).first()
+        if stored:
+            response = HttpResponse(bytes(stored.content), content_type=stored.content_type)
+        elif prescription.image:
+            content_type = guess_type(prescription.image.name)[0]
+            if content_type not in {"image/jpeg", "image/png", "image/webp"}:
+                return Response({"detail": "Prescription preview unavailable."}, status=404)
+            try:
+                response = FileResponse(prescription.image.open("rb"), content_type=content_type)
+            except OSError:
+                return Response({"detail": "Prescription preview unavailable. Upload the image again."}, status=404)
+        else:
+            return Response({"detail": "Prescription preview unavailable."}, status=404)
+        response["Cache-Control"] = "private, no-store"
+        response["X-Content-Type-Options"] = "nosniff"
+        return response
 
     @action(detail=True, methods=["post"], permission_classes=[IsPharmacistOrAdmin])
     @transaction.atomic
@@ -379,10 +410,13 @@ class OrderViewSet(viewsets.ModelViewSet):
         cart = Cart.objects.select_for_update().prefetch_related("items__product__active_salts").filter(user=request.user).first()
         if not cart or not cart.items.exists(): return Response({"detail": "Your cart is empty."}, status=400)
         items = list(cart.items.all())
+        test_items = [item for item in items if item.product.is_test_product]
+        if test_items and (len(items) != 1 or not razorpay_test_ready()):
+            return Response({"detail": "Check out the test prescription item on its own with Razorpay Test Mode enabled."}, status=400)
         locked_products = {product.id: product for product in Product.objects.select_for_update().filter(id__in=[item.product_id for item in items]).order_by("id")}
         for item in items:
             item.product = locked_products[item.product_id]
-            if item.product.is_demo:
+            if not item.product.can_purchase:
                 return Response({"detail": f"{item.product.name} is a demo catalog listing and cannot be purchased until it has been verified."}, status=400)
             if not item.product.is_active or item.quantity > item.product.stock_quantity: return Response({"detail": f"{item.product.name} no longer has enough stock."}, status=400)
         address = request.data.get("shipping_address")
@@ -445,36 +479,75 @@ class OrderViewSet(viewsets.ModelViewSet):
 
 class RazorpayCreateOrderView(APIView):
     permission_classes = [IsAuthenticated]
+
+    @transaction.atomic
     def post(self, request):
-        order = get_object_or_404(Order, order_number=request.data.get("order_number"), user=request.user)
+        order = get_object_or_404(Order.objects.select_for_update(), order_number=request.data.get("order_number"), user=request.user)
+        if order.items.filter(sku=Product.TEST_RX_SKU).exists() and not razorpay_test_ready():
+            return Response({"detail": "This order can only be paid in Razorpay Test Mode."}, status=503)
         if order.status in {Order.Status.CANCELLED, Order.Status.DELIVERED} or (order.rx_approval_required and not order.pharmacist_approved_at): return Response({"detail": "This order is not eligible for payment or awaits pharmacist approval."}, status=400)
         if order.payments.filter(status=PaymentTransaction.Status.SUCCESS).exists(): return Response({"detail": "This order has already been paid."}, status=400)
         if not settings.RAZORPAY_KEY_ID or not settings.RAZORPAY_KEY_SECRET: return Response({"detail": "Razorpay keys are not configured."}, status=503)
+        key_id = settings.RAZORPAY_KEY_ID
+        amount = int(order.total_amount * 100)
+        payment = order.payments.filter(status=PaymentTransaction.Status.CREATED, raw_response__hane_key_id=key_id).first()
         try:
-            import razorpay
-            client = razorpay.Client(auth=(settings.RAZORPAY_KEY_ID, settings.RAZORPAY_KEY_SECRET))
-            remote = client.order.create({"amount": int(order.total_amount * 100), "currency": "INR", "receipt": order.order_number, "payment_capture": 1})
-            payment = PaymentTransaction.objects.create(order=order, razorpay_order_id=remote["id"], amount=order.total_amount, raw_response=remote)
-            return Response({"key": settings.RAZORPAY_KEY_ID, "razorpay_order_id": remote["id"], "amount": int(order.total_amount * 100), "currency": "INR", "name": "Hane Pharmacy", "description": f"Order {order.order_number}", "payment_id": payment.id})
-        except Exception as exc:
+            if not payment:
+                import razorpay
+                client = razorpay.Client(auth=(key_id, settings.RAZORPAY_KEY_SECRET))
+                remote = client.order.create({"amount": amount, "currency": "INR", "receipt": order.order_number})
+                payment = PaymentTransaction.objects.create(
+                    order=order, razorpay_order_id=remote["id"], amount=order.total_amount,
+                    raw_response={**remote, "hane_key_id": key_id},
+                )
+        except Exception:
             logger.exception("Razorpay create order failed")
-            return Response({"detail": "Unable to start payment.", "error": str(exc) if settings.DEBUG else ""}, status=502)
+            return Response({"detail": "Unable to start Razorpay checkout. Try again shortly."}, status=502)
+        return Response({"key": key_id, "razorpay_order_id": payment.razorpay_order_id, "amount": amount, "currency": "INR", "name": "Hane Pharmacy", "description": f"Order {order.order_number}", "payment_id": payment.id})
 
 
 class RazorpayVerifyView(APIView):
     permission_classes = [IsAuthenticated]
+
+    @transaction.atomic
     def post(self, request):
-        payment = get_object_or_404(PaymentTransaction, razorpay_order_id=request.data.get("razorpay_order_id"), order__user=request.user)
+        callback = {field: request.data.get(field) for field in ("razorpay_order_id", "razorpay_payment_id", "razorpay_signature")}
+        if not all(isinstance(value, str) and 0 < len(value) <= 120 for value in callback.values()):
+            return Response({"detail": "The Razorpay confirmation is incomplete."}, status=400)
+        payment = get_object_or_404(PaymentTransaction, razorpay_order_id=callback["razorpay_order_id"], order__user=request.user)
+        Order.objects.select_for_update().get(pk=payment.order_id)
+        payment.refresh_from_db()
+        if payment.order.items.filter(sku=Product.TEST_RX_SKU).exists() and not razorpay_test_ready():
+            return Response({"detail": "This order can only be paid in Razorpay Test Mode."}, status=503)
         if payment.status == PaymentTransaction.Status.SUCCESS:
             return Response({"detail": "Payment already verified.", "order": OrderSerializer(payment.order).data})
+        if payment.order.payments.filter(status=PaymentTransaction.Status.SUCCESS).exists():
+            return Response({"detail": "This order has already been paid."}, status=409)
+        import razorpay
+        client = razorpay.Client(auth=(settings.RAZORPAY_KEY_ID, settings.RAZORPAY_KEY_SECRET))
         try:
-            import razorpay
-            razorpay.Client(auth=(settings.RAZORPAY_KEY_ID, settings.RAZORPAY_KEY_SECRET)).utility.verify_payment_signature({"razorpay_order_id": request.data["razorpay_order_id"], "razorpay_payment_id": request.data["razorpay_payment_id"], "razorpay_signature": request.data["razorpay_signature"]})
-            payment.razorpay_payment_id = request.data["razorpay_payment_id"]; payment.razorpay_signature = request.data["razorpay_signature"]; payment.method = request.data.get("method", "razorpay"); payment.status = PaymentTransaction.Status.SUCCESS; payment.save()
-            return Response({"detail": "Payment verified.", "order": OrderSerializer(payment.order).data})
-        except Exception:
-            payment.status = PaymentTransaction.Status.FAILED; payment.raw_response = request.data; payment.save()
+            client.utility.verify_payment_signature(callback)
+        except razorpay.errors.SignatureVerificationError:
             return Response({"detail": "Payment verification failed."}, status=400)
+        try:
+            details = client.payment.fetch(callback["razorpay_payment_id"])
+        except Exception:
+            logger.exception("Razorpay payment status fetch failed")
+            return Response({"detail": "Razorpay did not confirm payment yet. Retry verification from checkout."}, status=502)
+        if details.get("order_id") != payment.razorpay_order_id or details.get("amount") != int(payment.amount * 100) or details.get("currency") != payment.currency:
+            return Response({"detail": "Payment details do not match this order."}, status=400)
+        if details.get("status") != "captured":
+            if details.get("status") == "failed":
+                payment.status = PaymentTransaction.Status.FAILED
+                payment.save(update_fields=["status", "updated_at"])
+                return Response({"detail": "Razorpay reported that the payment failed."}, status=400)
+            return Response({"detail": "Razorpay has not captured this payment yet. Retry verification shortly."}, status=409)
+        payment.razorpay_payment_id = callback["razorpay_payment_id"]
+        payment.razorpay_signature = callback["razorpay_signature"]
+        payment.method = details.get("method") or "razorpay"
+        payment.status = PaymentTransaction.Status.SUCCESS
+        payment.save()
+        return Response({"detail": "Payment verified.", "order": OrderSerializer(payment.order).data})
 
 
 class NewsletterSubscribeView(APIView):
@@ -566,7 +639,15 @@ class DashboardView(APIView):
 
 class ConfigView(APIView):
     permission_classes = [AllowAny]
-    def get(self, request): return Response({"shop_name": "Hane Pharmacy", "razorpay_key": settings.RAZORPAY_KEY_ID, "frontend_url": settings.FRONTEND_URL})
+
+    def get(self, request):
+        return Response({
+            "shop_name": "Hane Pharmacy",
+            "razorpay_key": settings.RAZORPAY_KEY_ID,
+            "frontend_url": settings.FRONTEND_URL,
+            "payment_enabled": bool(settings.RAZORPAY_KEY_ID and settings.RAZORPAY_KEY_SECRET),
+            "payment_test_mode": razorpay_test_ready(),
+        })
 
 
 class OrderTrackingView(APIView):

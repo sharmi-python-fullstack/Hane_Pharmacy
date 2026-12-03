@@ -15,7 +15,8 @@ export default function ScrollToTop() {
     const scrollToTarget = () => {
       const target = document.getElementById(decodeURIComponent(hash.slice(1)));
       if (target) {
-        target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        target.scrollIntoView({ behavior: reduced ? 'instant' : 'smooth', block: 'start' });
       } else if (attempts < 20) {
         attempts += 1;
         timer = window.setTimeout(scrollToTarget, 100);

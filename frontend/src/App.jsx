@@ -14,9 +14,16 @@ import { About, Contact, Legal } from './pages/ContentPages';
 import Unsubscribe from './pages/Unsubscribe';
 import Admin from './pages/Admin';
 import Wishlist from './pages/Wishlist';
+import { getUser } from './services/auth';
 import './StorefrontMotion.css';
 
 const StorePage = ({ children }) => <Layout>{children}</Layout>;
+
+function CustomerPage({ children }) {
+  const { pathname, search, hash } = useLocation();
+  if (!getUser()) return <Navigate to="/auth" replace state={{ from: `${pathname}${search}${hash}` }}/>;
+  return <StorePage>{children}</StorePage>;
+}
 
 export default function App() {
   const location = useLocation();
@@ -31,10 +38,10 @@ export default function App() {
         <Route path="/categories" element={<StorePage><Categories/></StorePage>}/>
         <Route path="/category/:slug" element={<StorePage><CategoryDetail/></StorePage>}/>
         <Route path="/cart" element={<StorePage><Cart/></StorePage>}/>
-        <Route path="/checkout" element={<StorePage><Checkout/></StorePage>}/>
+        <Route path="/checkout" element={<CustomerPage><Checkout/></CustomerPage>}/>
         <Route path="/wishlist" element={<StorePage><Wishlist/></StorePage>}/>
         <Route path="/auth" element={<Auth/>}/>
-        <Route path="/account" element={<StorePage><Account/></StorePage>}/>
+        <Route path="/account" element={<CustomerPage><Account/></CustomerPage>}/>
         <Route path="/track-order" element={<StorePage><TrackOrder/></StorePage>}/>
         <Route path="/contact" element={<StorePage><Contact/></StorePage>}/>
         <Route path="/about" element={<StorePage><About/></StorePage>}/>

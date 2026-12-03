@@ -13,6 +13,20 @@ class Command(BaseCommand):
     help = "Seed Hane Pharmacy with sourced personal-care listings, offers, CMS content, and local test accounts."
 
     def handle(self, *args, **options):
+        Product.objects.get_or_create(
+            sku=Product.TEST_RX_SKU,
+            defaults={
+                "name": "Prescription checkout test item",
+                "slug": "prescription-checkout-test-item",
+                "product_type": Product.ProductType.RX,
+                "price": Decimal("10.00"),
+                "mrp": Decimal("10.00"),
+                "stock_quantity": 1000,
+                "is_demo": False,
+                "image_url": "/products/hane-001.svg",
+                "description": "Fictional item for testing prescription review and Razorpay sandbox checkout. Use a sample image with fictional details. No medicine is supplied or dispatched.",
+            },
+        )
         catalog_path = (
             Path(__file__).resolve().parents[4]
             / "frontend"

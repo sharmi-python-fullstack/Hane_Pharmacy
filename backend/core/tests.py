@@ -205,7 +205,7 @@ class CustomerCommunicationTests(TestCase):
         send_unsubscribe.assert_called_once()
 
     @patch("core.views.parse_prescription", return_value={"ocr_text": "", "matches": []})
-    def test_prescription_upload_passes_storage_file_not_local_path_to_parser(self, parse):
+    def test_prescription_upload_persists_image_and_limits_access(self, parse):
         from PIL import Image
 
         image_buffer = BytesIO()
@@ -218,8 +218,16 @@ class CustomerCommunicationTests(TestCase):
                 response = self.client.post("/api/prescriptions/", {"image": image}, format="multipart")
 
         self.assertEqual(response.status_code, 201)
-        parse.assert_called_once()
-        self.assertIn(parse.call_args.args[0].name, response.data["image"])
+        parse.assert_called_once_with(image_buffer.getvalue())
+        self.assertNotIn("image", response.data)
+        url = f"/api/prescriptions/{response.data['id']}/image/"
+        preview = self.client.get(url)
+        self.assertEqual(preview.status_code, 200)
+        self.assertEqual(preview.content, image_buffer.getvalue())
+        self.assertEqual(preview["Content-Type"], "image/png")
+        self.assertEqual(preview["Cache-Control"], "private, no-store")
+        self.client.force_authenticate(User.objects.create_user(email="other@example.com"))
+        self.assertEqual(self.client.get(url).status_code, 404)
 
     @patch("core.views.PrescriptionSerializer.save", side_effect=OSError("storage unavailable"))
     def test_prescription_storage_failure_logs_traceback(self, _save):
@@ -394,6 +402,40 @@ class CheckoutSafetyTests(TestCase):
         self.assertEqual(result.status_code, 400)
         self.product.refresh_from_db()
         self.assertEqual(self.product.stock_quantity, 2)
+
+    @override_settings(RAZORPAY_KEY_ID="rzp_test_fixture", RAZORPAY_KEY_SECRET="synthetic-test-secret")
+    @patch("razorpay.Client")
+    def test_test_mode_order_opens_after_approval_and_verifies_one_capture(self, razorpay_client):
+        self.product.sku = Product.TEST_RX_SKU
+        self.product.save(update_fields=["sku"])
+        prescription = Prescription.objects.create(user=self.user, image="prescriptions/fixture.jpg", status="approved")
+        result = self.client.post("/api/orders/", {"shipping_address": self.address, "prescription_id": prescription.pk}, format="json")
+        self.assertEqual(result.status_code, 201)
+        order_id, number = result.data["id"], result.data["order_number"]
+        create_url = "/api/payments/create-order/"
+        self.assertEqual(self.client.post(create_url, {"order_number": number}, format="json").status_code, 400)
+        self.client.force_authenticate(self.admin)
+        self.assertEqual(self.client.post(f"/api/orders/{order_id}/approve_prescription/").status_code, 200)
+        self.client.force_authenticate(self.user)
+
+        provider = razorpay_client.return_value
+        provider.order.create.return_value = {"id": "order_fixture"}
+        first = self.client.post(create_url, {"order_number": number}, format="json")
+        retry = self.client.post(create_url, {"order_number": number}, format="json")
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(first.data, retry.data)
+        provider.order.create.assert_called_once()
+
+        provider.payment.fetch.return_value = {"status": "authorized", "order_id": "order_fixture", "amount": first.data["amount"], "currency": "INR", "method": "card"}
+        callback = {"razorpay_order_id": "order_fixture", "razorpay_payment_id": "pay_fixture", "razorpay_signature": "fixture-signature"}
+        verify_url = "/api/payments/verify/"
+        self.assertEqual(self.client.post(verify_url, callback, format="json").status_code, 409)
+        provider.payment.fetch.return_value["status"] = "captured"
+        with self.captureOnCommitCallbacks() as callbacks:
+            self.assertEqual(self.client.post(verify_url, callback, format="json").status_code, 200)
+            self.assertEqual(self.client.post(verify_url, callback, format="json").status_code, 200)
+        self.assertEqual(len(callbacks), 1)
+        self.assertEqual(PaymentTransaction.objects.get(order_id=order_id).status, PaymentTransaction.Status.SUCCESS)
 
     @patch("core.views.send_order_confirmation_email")
     def test_each_rx_order_needs_specific_approval_and_cannot_be_bypassed(self, send_email):

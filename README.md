@@ -84,7 +84,9 @@ Schedule this command every 15 minutes using a platform cron service, Celery Bea
 
 ### 3. Configure Razorpay
 
-Set `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET` in `backend/.env`; use `rzp_test_...` keys for evaluation. The checkout creates a Razorpay order, opens Checkout SDK, and verifies the returned signature server-side. Do not use live keys until legal, business, pharmacy-license, and secure-hosting requirements are satisfied.
+Set `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET` in `backend/.env` locally or the Render backend's environment for a hosted demo. Use the matching Razorpay Test Mode pair and enable automatic capture in the Razorpay dashboard. The backend verifies the signature, order reference, amount, currency, and captured status before marking an order paid.
+
+In **Shop → Prescription (Rx)**, choose **Prescription checkout test item**. The fixture is visible to customers only when Razorpay test credentials are configured, and it must be ordered by itself. Upload a JPG, PNG, or WebP with fictional details in checkout, then submit for review. In the staff panel, approve the image under **Rx approval**, then review and approve its order under **Orders**. The open checkout page picks up approval automatically. Customers returning later can select **Pay now** under **My Account → Orders**. No item is shipped for this fixture.
 
 ### 4. Start the React app
 
@@ -112,7 +114,7 @@ Keep the connection string private; do not commit it or paste it into source fil
 1. Push the repository to GitHub (commands below).
 2. Create or sync a Blueprint from the repository's `render.yaml`. It manages the existing `Hane_Pharmacy` backend and `Hane_Pharmacy-1` static site.
 3. Create a separate PostgreSQL database for Hane (for example, a Neon project) and set its connection string as the backend's `DATABASE_URL` secret in Render. The Blueprint will not provision another Render database. Never point Hane at the unrelated `coursecontentgenerator` database.
-4. Enter `BREVO_API_KEY`, `DEFAULT_FROM_EMAIL`, and Razorpay secrets in Render. To persist uploaded media, also set `CLOUDINARY_URL`; do not commit credentials. OpenAI is optional.
+4. Enter `BREVO_API_KEY`, `DEFAULT_FROM_EMAIL`, and Razorpay secrets in Render. New prescription images are stored in PostgreSQL and are accessed through an authenticated owner/staff endpoint. Set `CLOUDINARY_URL` if you need durable public product and CMS uploads. OpenAI is optional.
 5. After deployment, verify `https://hane-pharmacy.onrender.com/api/health/`, the product API, and the storefront. Before real sales, verify the product catalog and image rights, set real price/tax/stock data, clear `is_demo` only for reviewed products, and replace placeholder legal, pharmacy, contact, and licensing content with reviewed information.
 
 Render Free web services sleep when idle and block SMTP ports 25, 465, and 587. Configure `BREVO_API_KEY` to send Brevo email through HTTPS from that plan; SMTP is only a fallback for hosts that permit it. Check your database provider's backup, retention, and availability limits before relying on the service for real orders or prescriptions.

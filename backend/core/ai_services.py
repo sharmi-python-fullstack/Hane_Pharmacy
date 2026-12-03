@@ -54,7 +54,9 @@ def parse_prescription(image_source):
         import cv2
         import numpy as np
         import pytesseract
-        if hasattr(image_source, "open") and hasattr(image_source, "read"):
+        if isinstance(image_source, bytes):
+            image = cv2.imdecode(np.frombuffer(image_source, dtype=np.uint8), cv2.IMREAD_COLOR)
+        elif hasattr(image_source, "open") and hasattr(image_source, "read"):
             image_source.open("rb")
             try:
                 image_bytes = image_source.read()

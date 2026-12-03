@@ -2,11 +2,16 @@ import secrets
 import uuid
 from datetime import timedelta
 
+from django.conf import settings
 from django.contrib.auth.models import AbstractUser, BaseUserManager
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from django.utils import timezone
 from django.utils.text import slugify
+
+
+def razorpay_test_ready():
+    return settings.RAZORPAY_KEY_ID.startswith("rzp_test_") and bool(settings.RAZORPAY_KEY_SECRET)
 
 
 class TimeStampedModel(models.Model):
@@ -170,6 +175,18 @@ class ActiveSalt(TimeStampedModel):
 
 
 class Product(TimeStampedModel):
+    TEST_RX_SKU = "HANE-TEST-RX"
+
+    @property
+    def is_test_product(self):
+        return self.sku == self.TEST_RX_SKU
+
+    @property
+    def can_purchase(self):
+        if self.is_test_product:
+            return razorpay_test_ready()
+        return not self.is_demo
+
     class ProductType(models.TextChoices):
         OTC = "otc", "OTC"
         RX = "rx", "Prescription only"
@@ -251,7 +268,7 @@ class Prescription(TimeStampedModel):
         APPROVED = "approved", "Approved"
         REJECTED = "rejected", "Rejected"
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="prescriptions")
-    image = models.ImageField(upload_to="prescriptions/")
+    image = models.ImageField(upload_to="prescriptions/", blank=True)
     status = models.CharField(max_length=20, choices=Status.choices, default=Status.PENDING)
     ocr_text = models.TextField(blank=True)
     parsed_medicines = models.JSONField(default=list, blank=True)
@@ -259,6 +276,12 @@ class Prescription(TimeStampedModel):
     reviewed_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name="reviewed_prescriptions")
     reviewed_at = models.DateTimeField(null=True, blank=True)
     expires_on = models.DateField(null=True, blank=True)
+
+
+class PrescriptionImage(models.Model):
+    prescription = models.OneToOneField(Prescription, on_delete=models.CASCADE)
+    content = models.BinaryField()
+    content_type = models.CharField(max_length=32)
 
 
 class Cart(TimeStampedModel):

@@ -6,6 +6,7 @@ import api, { endpointError, getAll } from '../services/api';
 import { getUser } from '../services/auth';
 import { updateSiteCopy } from '../services/siteCopy';
 import { imageFor } from '../components/ProductCard';
+import PrescriptionPreview from '../components/PrescriptionPreview';
 import './AdminEditor.css';
 import './OrderLifecycle.css';
 
@@ -236,5 +237,17 @@ function OrderLifecycleEditor({ order, onSave }) {
 }
 
 function PrescriptionQueue({ rows, review }) {
-  return <section className="admin-card"><p>Approve or reject prescriptions after a qualified pharmacist validates the image and medicine list.</p><div className="rx-queue">{rows.map(prescription => <article key={prescription.id}><img src={prescription.image} alt="Prescription"/><div><b>Customer prescription</b><span className={`status ${prescription.status}`}>{prescription.status}</span><p>{prescription.ocr_text || 'No OCR text extracted.'}</p><small>{prescription.parsed_medicines?.map(item => item.name).join(', ')}</small></div>{prescription.status === 'pending' && <div><button className="primary-btn" onClick={() => review(prescription, 'approved')}>Approve</button><button className="outline-btn" onClick={() => review(prescription, 'rejected')}>Reject</button></div>}</article>)}</div></section>;
+  return <section className="admin-card">
+    <p>Open the image to review it at full size. After approving the prescription, review the linked items under Orders to release payment.</p>
+    <div className="rx-queue">{rows.map(prescription => <article key={prescription.id}>
+      <PrescriptionPreview id={prescription.id}/>
+      <div><b>Prescription #{prescription.id}</b><span className={`status ${prescription.status}`}>{prescription.status}</span>
+        <p>{prescription.ocr_text || 'No OCR text extracted.'}</p>
+      </div>
+      {['pending', 'processing'].includes(prescription.status) && <div>
+        <button className="primary-btn" onClick={() => review(prescription, 'approved')}>Approve</button>
+        <button className="outline-btn" onClick={() => review(prescription, 'rejected')}>Reject</button>
+      </div>}
+    </article>)}</div>
+  </section>;
 }

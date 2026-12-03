@@ -90,11 +90,19 @@ class AddressSerializer(serializers.ModelSerializer):
 
 class PrescriptionSerializer(serializers.ModelSerializer):
     reviewed_by_name = serializers.CharField(source="reviewed_by.get_full_name", read_only=True)
+    image = serializers.ImageField(write_only=True)
+
+    def validate_image(self, image):
+        if image.size > 10 * 1024 * 1024:
+            raise serializers.ValidationError("Choose an image no larger than 10 MB.")
+        if image.image.format not in {"JPEG", "PNG", "WEBP"}:
+            raise serializers.ValidationError("Upload a JPG, PNG, or WebP image.")
+        return image
 
     class Meta:
         model = Prescription
         fields = "__all__"
-        read_only_fields = ("user", "status", "ocr_text", "parsed_medicines", "reviewed_by", "reviewed_at")
+        read_only_fields = ("user", "status", "ocr_text", "parsed_medicines", "reviewed_by", "reviewed_at", "pharmacist_notes", "expires_on")
 
 
 class CartItemSerializer(serializers.ModelSerializer):

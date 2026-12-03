@@ -12,6 +12,7 @@ const list = data => data?.results || data || [];
 export default function Home() {
   const [data, setData] = useState({ banners: [], brands: [], categories: [], products: [], coupons: [] });
   const [slide, setSlide] = useState(0);
+  const [heroPaused, setHeroPaused] = useState(false);
   const [symptom, setSymptom] = useState('');
   const [email, setEmail] = useState('');
   const nav = useNavigate();
@@ -23,24 +24,26 @@ export default function Home() {
       api.get('/banners/'),
       api.get('/brands/'),
       api.get('/categories/'),
-      api.get('/products/?ordering=-rating'),
+      api.get('/products/?is_featured=true'),
       api.get('/coupons/'),
-    ]).then(([banners, brands, categories, products, coupons]) => {
+      api.get('/products/?is_trending=true'),
+    ]).then(([banners, brands, categories, products, coupons, trending]) => {
       setData({
         banners: list(banners.data),
         brands: list(brands.data),
         categories: list(categories.data),
         products: list(products.data),
+        trending: list(trending.data),
         coupons: list(coupons.data),
       });
     }).catch(() => toast.error('Could not load the pharmacy catalog. Start the backend and seed it first.'));
   }, []);
 
   useEffect(() => {
-    if (data.banners.length < 2) return undefined;
+    if (data.banners.length < 2 || heroPaused || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return undefined;
     const timer = setInterval(() => setSlide(current => (current + 1) % data.banners.length), 6000);
     return () => clearInterval(timer);
-  }, [data.banners.length]);
+  }, [data.banners.length, heroPaused]);
 
   const search = event => {
     event.preventDefault();
@@ -67,7 +70,7 @@ export default function Home() {
   ];
 
   return <>
-    <section className="hero-shell">
+    <section className="hero-shell" onMouseEnter={() => setHeroPaused(true)} onMouseLeave={() => setHeroPaused(false)} onFocus={() => setHeroPaused(true)} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setHeroPaused(false); }}>
       {banner ? (
         <div className="hero" key={banner.id} style={{ background: banner.background_color }}>
           <div className="hero-copy">
@@ -141,7 +144,7 @@ export default function Home() {
 
     <Section title={c('home.trending_title', 'Trending now')} action={c('home.trending_action', 'See all')} to="/shop">
       <HorizontalCarousel className="product-carousel" label="trending products">
-        {data.products.filter(product => product.is_trending).slice(0, 12).map(product => <ProductCard product={product} key={product.id}/>)}
+        {data.trending?.map(product => <ProductCard product={product} key={product.id}/>)}
       </HorizontalCarousel>
     </Section>
 

@@ -18,8 +18,34 @@ export default function Checkout() {
   const [selectedRx, setSelectedRx] = useState('');
   const [placing, setPlacing] = useState(false);
   const [paymentStarting, setPaymentStarting] = useState(false);
+  const [paymentReceipt, setPaymentReceipt] = useState(null);
   const [finished, setFinished] = useState();
+  const [paymentConfig, setPaymentConfig] = useState(null);
+  const [resumeError, setResumeError] = useState('');
   const nav = useNavigate();
+  const resumeId = searchParams.get('order');
+
+  useEffect(() => {
+    let active = true;
+    api.get('/config/').then(({ data }) => { if (active) setPaymentConfig(data); })
+      .catch(() => { if (active) setPaymentConfig({ payment_enabled: false }); });
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    if (!resumeId || String(finished?.id) === resumeId) return undefined;
+    const controller = new AbortController();
+    setResumeError('');
+    api.get(`/orders/${encodeURIComponent(resumeId)}/`, { signal: controller.signal })
+      .then(({ data: order }) => setFinished({
+        ...order,
+        pending: order.status === 'pending_rx',
+        paid: order.payments?.some(payment => payment.status === 'success'),
+        rejected: order.status_note?.startsWith('Prescription rejected:'),
+      }))
+      .catch(error => { if (!controller.signal.aborted) setResumeError(endpointError(error)); });
+    return () => controller.abort();
+  }, [resumeId, finished?.id]);
 
   useEffect(() => {
     let active = true;
@@ -46,6 +72,21 @@ export default function Checkout() {
     document.body.appendChild(script);
   });
 
+  const confirmPayment = async (order, receipt) => {
+    setPaymentStarting(true);
+    try {
+      const { data } = await api.post('/payments/verify/', receipt);
+      setPaymentReceipt(null);
+      setFinished({ ...data.order, paid: true });
+      toast.success('Payment verified successfully');
+    } catch (error) {
+      setFinished({ ...order, paid: false, paymentPending: true });
+      toast.error(endpointError(error));
+    } finally {
+      setPaymentStarting(false);
+    }
+  };
+
   const pay = async order => {
     setPaymentStarting(true);
     try {
@@ -60,15 +101,9 @@ export default function Checkout() {
         description: data.description,
         order_id: data.razorpay_order_id,
         theme: { color: '#0F766E' },
-        handler: async response => {
-          try {
-            await api.post('/payments/verify/', response);
-            toast.success('Payment verified successfully');
-            setFinished({ ...order, paid: true, paymentPending: false });
-          } catch (error) {
-            toast.error(endpointError(error));
-            setFinished({ ...order, paid: false, paymentPending: true });
-          }
+        handler: response => {
+          setPaymentReceipt(response);
+          confirmPayment(order, response);
         },
         modal: {
           ondismiss: () => {
@@ -114,7 +149,7 @@ export default function Checkout() {
           return;
         }
         if (order.status !== 'pending_rx') {
-          setFinished({ ...order, pending: false });
+          setFinished({ ...order, pending: false, paid: order.payments?.some(payment => payment.status === 'success') });
           return;
         }
       } catch (error) {
@@ -148,6 +183,7 @@ export default function Checkout() {
       notifyCartCountChange(-cart.items.reduce((count, item) => count + item.quantity, 0));
       if (requiresPrescription && order.status === 'pending_rx') {
         setFinished({ ...order, pending: true });
+        nav(`/checkout?order=${order.id}`, { replace: true });
         toast('Your order is awaiting pharmacist approval.');
       } else {
         await pay(order);
@@ -162,31 +198,32 @@ export default function Checkout() {
   if (finished) {
     const waitingForPrescription = Boolean(finished.pending);
     const prescriptionRejected = Boolean(finished.rejected);
-    const paymentPending = !waitingForPrescription && !prescriptionRejected && !finished.paid;
+    const cancelled = finished.status === 'cancelled';
+    const paymentPending = !waitingForPrescription && !cancelled && !finished.paid;
     return (
       <div className="wrap page confirmation">
         <CheckCircle2/>
-        <h1>{waitingForPrescription ? 'Prescription review started' : prescriptionRejected ? 'Prescription not approved' : finished.paid ? 'Payment successful' : 'Complete your payment'}</h1>
+        <h1>{waitingForPrescription ? 'Prescription review started' : prescriptionRejected ? 'Prescription not approved' : cancelled ? 'Order cancelled' : finished.paid ? 'Payment successful' : 'Complete your payment'}</h1>
         <p>
           Order <b>{finished.order_number}</b> has been created.{' '}
           {waitingForPrescription
             ? 'This page will check for the pharmacist’s decision. We will also email you with the result.'
             : prescriptionRejected
               ? 'The pending order was cancelled and its reserved stock released. Upload a clearer current prescription and place a new order.'
-            : finished.paid
+            : cancelled ? 'Open tracking for the latest order details.' : finished.paid
               ? 'Your payment is confirmed.'
               : 'Payment has not completed yet. Retry below to finish checkout.'}
         </p>
         <div className="confirmation-card">
           <span>Status</span>
-          <b>{waitingForPrescription ? 'Pending pharmacist approval' : prescriptionRejected ? 'Prescription not approved' : finished.paid ? 'Paid successfully' : 'Awaiting payment'}</b>
+          <b>{waitingForPrescription ? 'Pending pharmacist approval' : cancelled ? 'Cancelled' : finished.paid ? 'Paid successfully' : 'Awaiting payment'}</b>
           <span>Total</span>
           <b>₹{Number(finished.total_amount).toFixed(2)}</b>
         </div>
         {prescriptionRejected && <Link className="primary-btn" to="/account?tab=prescriptions">Upload another prescription</Link>}
         {paymentPending && (
-          <button className="primary-btn" disabled={paymentStarting} onClick={() => pay(finished)}>
-            {paymentStarting ? 'Opening secure payment…' : 'Retry payment'}
+          <button className="primary-btn" disabled={paymentStarting || !paymentConfig?.payment_enabled} onClick={() => paymentReceipt ? confirmPayment(finished, paymentReceipt) : pay(finished)}>
+            {paymentStarting ? 'Working…' : paymentReceipt ? 'Check payment again' : 'Pay with Razorpay'}
           </button>
         )}
         <Link className="primary-btn" to={`/track-order?order_id=${finished.order_number}`}>Track order</Link>
@@ -195,7 +232,8 @@ export default function Checkout() {
     );
   }
 
-  if (!cart) return <div className="wrap page"><div className="loading-product"/></div>;
+  if (resumeError) return <div className="wrap page empty"><h1>Could not open this order</h1><p>{resumeError}</p><Link to="/account?tab=orders">View your orders</Link></div>;
+  if (resumeId || !cart) return <div className="wrap page"><div className="loading-product"/></div>;
   if (!cart.items.length) {
     return <div className="wrap page empty"><h1>Your cart is empty</h1><Link className="primary-btn" to="/shop">Shop products</Link></div>;
   }
@@ -256,10 +294,11 @@ export default function Checkout() {
           )}
           <section className="checkout-card">
             <h2><CreditCard/> Payment</h2>
-            <p>Secure payment opens in Razorpay Checkout. Test Mode is available while developing.</p>
+            <p>{paymentConfig?.payment_test_mode ? 'Razorpay Test Mode is enabled. Test payments do not charge real money.' : 'Secure payment opens in Razorpay Checkout.'}</p>
+            {paymentConfig?.payment_enabled === false && <p role="alert">Payments are unavailable. Contact the store team to enable Razorpay.</p>}
             <div className="secure-line"><LockKeyhole/> Your payment details are handled by Razorpay.</div>
           </section>
-          <button className="primary-btn wide" disabled={placing || paymentStarting}>
+          <button className="primary-btn wide" disabled={placing || paymentStarting || !paymentConfig?.payment_enabled}>
             {placing ? 'Creating secure order…' : hasPrescriptionItem ? 'Submit for pharmacist review' : 'Place order & pay securely'}
           </button>
         </form>
