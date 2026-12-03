@@ -235,30 +235,52 @@ class PrescriptionAdmin(admin.ModelAdmin):
     image_preview.short_description = "Prescription Image"
     
     def approve_prescriptions(self, request, queryset):
-        from .email_service import send_prescription_review_email
+        from .email_service import send_prescription_review_email, send_order_payment_ready_email
         from django.db import transaction
         
         updated = 0
         for prescription in queryset.filter(status__in=["pending", "processing"]):
-            prescription.status = Prescription.Status.APPROVED
-            prescription.reviewed_by = request.user
-            prescription.reviewed_at = timezone.now()
-            prescription.pharmacist_notes = "Approved by admin panel."
-            prescription.save()
-            
-            # Find linked orders
-            linked_orders = list(prescription.orders.filter(status=Order.Status.PENDING_RX))
-            order_numbers = [o.order_number for o in linked_orders]
-            
-            try:
-                send_prescription_review_email(prescription, True, order_numbers)
-            except Exception:
-                pass
-            
-            updated += 1
+            with transaction.atomic():
+                prescription.status = Prescription.Status.APPROVED
+                prescription.reviewed_by = request.user
+                prescription.reviewed_at = timezone.now()
+                prescription.pharmacist_notes = "Approved by admin panel."
+                prescription.save()
+                
+                # Find linked orders and approve them too
+                linked_orders = list(
+                    Order.objects.select_for_update().filter(
+                        prescription=prescription,
+                        status=Order.Status.PENDING_RX,
+                        rx_approval_required=True
+                    )
+                )
+                order_numbers = [o.order_number for o in linked_orders]
+                
+                # Approve each order for payment
+                for order in linked_orders:
+                    order.pharmacist_approved_by = request.user
+                    order.pharmacist_approved_at = timezone.now()
+                    order.status = Order.Status.PLACED
+                    order.status_note = "Prescription and order items approved for payment."
+                    order.save(update_fields=["pharmacist_approved_by", "pharmacist_approved_at", "status", "status_note", "updated_at"])
+                    
+                    # Send payment ready email for each order
+                    try:
+                        send_order_payment_ready_email(order)
+                    except Exception:
+                        pass
+                
+                # Also send the prescription review email
+                try:
+                    send_prescription_review_email(prescription, True, order_numbers)
+                except Exception:
+                    pass
+                
+                updated += 1
         
-        self.message_user(request, f"{updated} prescription(s) approved. Emails sent.")
-    approve_prescriptions.short_description = "Approve selected prescriptions"
+        self.message_user(request, f"{updated} prescription(s) approved. {len(linked_orders)} order(s) released for payment. Emails sent.")
+    approve_prescriptions.short_description = "Approve selected prescriptions & release orders for payment"
     
     def reject_prescriptions(self, request, queryset):
         from .email_service import send_prescription_review_email
