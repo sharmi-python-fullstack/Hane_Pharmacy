@@ -28,3 +28,8 @@
   padding: 8px 10px;
   font-size: 12px;
 }
+.order-lifecycle .order-cash-confirm {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}

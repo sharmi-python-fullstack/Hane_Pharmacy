@@ -132,8 +132,6 @@ export default function Layout({ children }) {
       </div>
       <nav className="desktop-nav" aria-label="Shop navigation">
         {navLinks.map(navLink)}
-        {(user?.role === 'admin' || user?.role === 'pharmacist' || user?.is_superuser) &&
-          <Link to="/admin" className={pathname === '/admin' ? 'active' : undefined}>Admin panel</Link>}
       </nav>
     </header>
     {menu && <aside className="mobile-drawer" id="store-mobile-menu">

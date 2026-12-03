@@ -83,8 +83,9 @@ def _order_rows(order):
 def send_order_confirmation_email(order):
     rx_note = "<p class=\"card\"><strong>Prescription note:</strong> Your prescription-only medicines will be dispatched after a licensed pharmacist approves the uploaded prescription.</p>" if order.rx_approval_required else ""
     address = order.shipping_address
-    body = f"<p>Thank you for choosing Hane Pharmacy. We have received order <strong>{escape(order.order_number)}</strong>.</p>{_order_rows(order)}<div class=\"card\"><strong>Tax:</strong> {_money(order.tax_amount)}<br><strong>Shipping:</strong> {_money(order.shipping_amount)}<br><strong>Grand total:</strong> {_money(order.total_amount)}</div><p><strong>Delivering to:</strong><br>{escape(address.get('full_name', ''))}<br>{escape(address.get('line1', ''))}, {escape(address.get('city', ''))} {escape(address.get('postal_code', ''))}</p>{rx_note}<p><a class=\"button\" href=\"{settings.FRONTEND_URL}/track-order?order_id={order.order_number}\">Track order</a></p>"
-    return _send(f"Order {order.order_number} confirmed", order.user.email, f"Order {order.order_number} confirmed. Total: {_money(order.total_amount)}", _layout("Your order is confirmed", body))
+    payment_note = f"Cash on delivery. {_money(order.total_amount)} is due when your order arrives." if order.is_cash_on_delivery else "Payment method: Razorpay."
+    body = f"<p>Thank you for choosing Hane Pharmacy. We have received order <strong>{escape(order.order_number)}</strong>.</p>{_order_rows(order)}<div class=\"card\"><strong>Tax:</strong> {_money(order.tax_amount)}<br><strong>Shipping:</strong> {_money(order.shipping_amount)}<br><strong>Grand total:</strong> {_money(order.total_amount)}<br>{escape(payment_note)}</div><p><strong>Delivering to:</strong><br>{escape(address.get('full_name', ''))}<br>{escape(address.get('line1', ''))}, {escape(address.get('city', ''))} {escape(address.get('postal_code', ''))}</p>{rx_note}<p><a class=\"button\" href=\"{settings.FRONTEND_URL}/track-order?order_id={order.order_number}\">Track order</a></p>"
+    return _send(f"Order {order.order_number} confirmed", order.user.email, f"Order {order.order_number} confirmed. Total: {_money(order.total_amount)}. {payment_note}", _layout("Your order is confirmed", body))
 
 
 def send_prescription_review_email(prescription, approved, order_numbers=()):
@@ -95,7 +96,7 @@ def send_prescription_review_email(prescription, approved, order_numbers=()):
         title = "Your prescription was approved"
         message = "A Hane pharmacist approved your uploaded prescription."
         if orders:
-            message += f" Associated order(s) {orders} still need final order review before payment."
+            message += f" Associated order(s) {orders} still need final review before checkout can continue."
         text = f"Your prescription was approved. {message}"
     else:
         title = "Your prescription was not approved"
@@ -116,6 +117,12 @@ def send_prescription_review_email(prescription, approved, order_numbers=()):
 
 
 def send_order_payment_ready_email(order):
+    if getattr(order, "is_cash_on_delivery", False):
+        tracking_url = f"{settings.FRONTEND_URL}/track-order?order_id={order.order_number}"
+        message = f"A Hane pharmacist approved order {order.order_number}. {_money(order.total_amount)} is due when it is delivered."
+        body = f'<p>{escape(message)}</p><p><a class="button" href="{escape(tracking_url)}">Track order</a></p>'
+        return _send(f"Prescription approved for {order.order_number}", order.user.email, f"{message} {tracking_url}", _layout("Your prescription was approved", body))
+
     orders_url = f"{settings.FRONTEND_URL}/account?tab=orders"
     text = (
         f"A Hane pharmacist approved order {order.order_number}. "
@@ -136,6 +143,11 @@ def send_order_payment_ready_email(order):
 
 
 def send_payment_confirmation_email(order, payment):
+    if order.is_cash_on_delivery:
+        amount = _money(payment.amount)
+        message = f"We received {amount} in cash on delivery for order {order.order_number}."
+        return _send(f"Cash payment received for {order.order_number}", order.user.email, message, _layout("Cash payment confirmed", f"<p>{escape(message)}</p>"))
+
     body = f"<p>Your payment for <strong>{escape(order.order_number)}</strong> was received securely.</p><div class=\"card\"><strong>Razorpay payment ID:</strong> {escape(payment.razorpay_payment_id)}<br><strong>Razorpay order ID:</strong> {escape(payment.razorpay_order_id or '')}<br><strong>Amount paid:</strong> {_money(payment.amount)}<br><strong>Method:</strong> {escape(payment.method or 'Razorpay')}<br><strong>Date:</strong> {timezone.localtime(payment.updated_at):%d %b %Y, %I:%M %p}</div>"
     return _send(f"Payment received for {order.order_number}", order.user.email, f"Payment {_money(payment.amount)} received for {order.order_number}.", _layout("Payment confirmed", body))
 
@@ -170,17 +182,24 @@ def send_order_status_email(order, status, note=""):
     elif status not in (order.Status.CANCELLED, order.Status.PENDING_RX) and order.tracking_url:
         extra = f"<p><a class=\"button\" href=\"{escape(order.tracking_url)}\">Open courier tracking</a></p>"
     message = status_messages.get(status, f"Your order status is now {display}.")
+    payment_note = ""
+    if getattr(order, "is_cash_on_delivery", False) and status != order.Status.CANCELLED:
+        if order.payment_collected_at:
+            payment_note = f"Cash payment received: {_money(order.total_amount)}."
+        else:
+            payment_note = f"Cash due at delivery: {_money(order.total_amount)}."
     # Build a visual status badge
     badge = f'<div style="display:inline-block;background:{colour};color:#fff;padding:5px 14px;border-radius:99px;font-size:14px;font-weight:bold;margin:12px 0">{icon} {escape(display)}</div>'
     body = (
         f"<p>Your order <strong>{escape(order.order_number)}</strong> has been updated.</p>"
         f"{badge}"
         f"<p>{escape(message)}</p>"
+        f"{f'<p>{escape(payment_note)}</p>' if payment_note else ''}"
         f"{f'<p class=\"card\">{escape(note)}</p>' if note else ''}"
         f"{extra}"
         f"<p><a class=\"button\" href=\"{settings.FRONTEND_URL}/track-order?order_id={escape(order.order_number)}\">View order tracking</a></p>"
     )
-    text = f"Order {order.order_number}: {display}. {message} {note} Track your order: {settings.FRONTEND_URL}/track-order?order_id={order.order_number}"
+    text = f"Order {order.order_number}: {display}. {message} {payment_note} {note} Track your order: {settings.FRONTEND_URL}/track-order?order_id={order.order_number}"
     return _send(f"Order {order.order_number}: {display}", order.user.email, text, _layout("Order update", body))
 
 

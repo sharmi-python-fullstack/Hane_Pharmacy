@@ -3,12 +3,14 @@ Django admin configuration for Hane Pharmacy.
 Includes inline order management, prescription review, and status-triggered emails
 directly from the Django admin interface.
 """
-from django.contrib import admin
+from django import forms
+from django.contrib import admin, messages
 from django.contrib.auth.admin import UserAdmin
+from django.core.exceptions import ValidationError
+from django.db import router, transaction
 from django.utils import timezone
 from django.utils.html import format_html
 
-from .email_service import send_order_status_email
 from .models import (
     ActiveSalt,
     Address,
@@ -34,6 +36,7 @@ from .models import (
     SiteContentCMS,
     User,
 )
+from .order_workflow import update_order, validate_order_status
 
 
 # ---------------------------------------------------------------------------
@@ -104,23 +107,48 @@ class PaymentTransactionInline(admin.TabularInline):
     fields = ("razorpay_order_id", "razorpay_payment_id", "amount", "status", "method", "created_at")
     can_delete = False
 
+    def has_add_permission(self, request, obj=None):
+        return False
+
+
+class OrderAdminForm(forms.ModelForm):
+    confirm_cash_collected = forms.BooleanField(
+        required=False,
+        label="Cash payment collected",
+        help_text="Use this only when marking a cash on delivery order as delivered and cash has been received.",
+    )
+
+    class Meta:
+        model = Order
+        fields = "__all__"
+
+    def clean(self):
+        data = super().clean()
+        if not self.instance.pk or "status" not in data:
+            return data
+        database = router.db_for_write(Order, instance=self.instance)
+        orders = Order.objects.using(database)
+        if transaction.get_connection(database).in_atomic_block:
+            orders = orders.select_for_update()
+        original = orders.get(pk=self.instance.pk)
+        try:
+            validate_order_status(original, data["status"], confirm_cash_collected=data.get("confirm_cash_collected", False))
+        except ValidationError as error:
+            self.add_error(None, error)
+        return data
+
 
 def _make_status_action(status_value, status_label):
-    """Factory: create an admin action that sets order status and sends email."""
     def action(modeladmin, request, queryset):
         updated = 0
-        for order in queryset.select_related("user").prefetch_related("items"):
-            if order.status != status_value:
-                order.status = status_value
-                if status_value == Order.Status.DELIVERED and not order.delivered_at:
-                    order.delivered_at = timezone.now()
-                order.save(update_fields=["status", "delivered_at", "updated_at"])
-                try:
-                    send_order_status_email(order, status_value)
-                except Exception:
-                    pass
+        for order in queryset.exclude(status=status_value):
+            try:
+                update_order(order.pk, {"status": status_value})
+            except ValidationError as error:
+                modeladmin.message_user(request, f"{order.order_number}: {error.messages[0]}", level=messages.WARNING)
+            else:
                 updated += 1
-        modeladmin.message_user(request, f"{updated} order(s) set to '{status_label}'. Status emails dispatched.")
+        modeladmin.message_user(request, f"{updated} order(s) set to '{status_label}'.")
     action.__name__ = f"mark_as_{status_value}"
     action.short_description = f"Mark selected as: {status_label}"
     return action
@@ -128,23 +156,24 @@ def _make_status_action(status_value, status_label):
 
 @admin.register(Order)
 class OrderAdmin(admin.ModelAdmin):
+    form = OrderAdminForm
     list_display = (
-        "order_number", "user_email", "status_badge", "total_amount",
+        "order_number", "user_email", "status_badge", "total_amount", "payment_method",
         "rx_approval_required", "pharmacist_approved_at", "created_at",
     )
-    list_filter = ("status", "rx_approval_required")
+    list_filter = ("status", "rx_approval_required", "payment_method")
     search_fields = ("order_number", "user__email")
     readonly_fields = (
         "order_number", "user", "subtotal", "discount_amount", "tax_amount",
         "shipping_amount", "total_amount", "rx_approval_required",
         "pharmacist_approved_by", "pharmacist_approved_at", "delivered_at",
-        "created_at", "updated_at",
+        "created_at", "updated_at", "payment_method", "payment_collected_at", "payment_status",
     )
     fieldsets = (
         ("Order", {"fields": ("order_number", "user", "shipping_address")}),
         ("Status", {"fields": ("status", "status_note", "tracking_number", "tracking_url")}),
         ("Prescription", {"fields": ("prescription", "rx_approval_required", "pharmacist_approved_by", "pharmacist_approved_at")}),
-        ("Financials", {"fields": ("subtotal", "discount_amount", "tax_amount", "shipping_amount", "total_amount", "coupon")}),
+        ("Financials", {"fields": ("subtotal", "discount_amount", "tax_amount", "shipping_amount", "total_amount", "coupon", "payment_method", "payment_status", "payment_collected_at", "confirm_cash_collected")}),
         ("Timestamps", {"classes": ("collapse",), "fields": ("delivered_at", "created_at", "updated_at")}),
     )
     inlines = [OrderItemInline, PaymentTransactionInline]
@@ -177,21 +206,14 @@ class OrderAdmin(admin.ModelAdmin):
     status_badge.allow_tags = True
 
     def save_model(self, request, obj, form, change):
-        """Send status email when status changes via Django admin save."""
-        if change:
-            original = Order.objects.filter(pk=obj.pk).values("status").first()
-            old_status = original["status"] if original else None
+        if not change:
             super().save_model(request, obj, form, change)
-            if old_status and old_status != obj.status:
-                if obj.status == Order.Status.DELIVERED and not obj.delivered_at:
-                    obj.delivered_at = timezone.now()
-                    obj.save(update_fields=["delivered_at"])
-                try:
-                    send_order_status_email(obj, obj.status, obj.status_note)
-                except Exception:
-                    pass
-        else:
-            super().save_model(request, obj, form, change)
+            return
+        editable = {"status", "status_note", "tracking_number", "tracking_url", "shipping_address", "prescription", "coupon"}
+        changes = {key: getattr(obj, key) for key in editable.intersection(form.changed_data)}
+        order = update_order(obj.pk, changes, confirm_cash_collected=form.cleaned_data.get("confirm_cash_collected", False))
+        obj.payment_collected_at = order.payment_collected_at
+        obj.delivered_at = order.delivered_at
 
 
 # ---------------------------------------------------------------------------
@@ -235,54 +257,32 @@ class PrescriptionAdmin(admin.ModelAdmin):
     image_preview.short_description = "Prescription Image"
     
     def approve_prescriptions(self, request, queryset):
-        from .email_service import send_prescription_review_email, send_order_payment_ready_email
-        from django.db import transaction
-        
+        from .email_service import send_prescription_review_email
+
         updated = 0
-        total_orders = 0
-        for prescription in queryset.filter(status__in=["pending", "processing"]):
+        reviewable = [Prescription.Status.PENDING, Prescription.Status.PROCESSING]
+        for prescription_id in queryset.filter(status__in=reviewable).values_list("pk", flat=True):
             with transaction.atomic():
+                prescription = Prescription.objects.select_for_update().get(pk=prescription_id)
+                if prescription.status not in reviewable:
+                    continue
+                if prescription.expires_on and prescription.expires_on < timezone.localdate():
+                    self.message_user(request, f"Prescription #{prescription_id} has expired.", level=messages.WARNING)
+                    continue
                 prescription.status = Prescription.Status.APPROVED
                 prescription.reviewed_by = request.user
                 prescription.reviewed_at = timezone.now()
-                prescription.pharmacist_notes = "Approved by admin panel."
-                prescription.save()
-                
-                # Find linked orders and approve them too
-                linked_orders = list(
-                    Order.objects.select_for_update().filter(
-                        prescription=prescription,
-                        rx_approval_required=True,
-                        pharmacist_approved_at__isnull=True
-                    ).exclude(status__in=[Order.Status.CANCELLED, Order.Status.DELIVERED])
-                )
-                order_numbers = [o.order_number for o in linked_orders]
-                
-                # Approve each order for payment
-                for order in linked_orders:
-                    order.pharmacist_approved_by = request.user
-                    order.pharmacist_approved_at = timezone.now()
-                    order.status = Order.Status.PLACED
-                    order.status_note = "Prescription and order items approved for payment."
-                    order.save(update_fields=["pharmacist_approved_by", "pharmacist_approved_at", "status", "status_note", "updated_at"])
-                    
-                    # Send payment ready email for each order
-                    try:
-                        send_order_payment_ready_email(order)
-                    except Exception:
-                        pass
-                
-                # Also send the prescription review email
-                try:
-                    send_prescription_review_email(prescription, True, order_numbers)
-                except Exception:
-                    pass
-                
+                prescription.save(update_fields=["status", "reviewed_by", "reviewed_at", "updated_at"])
+                order_numbers = list(prescription.orders.filter(
+                    rx_approval_required=True,
+                    pharmacist_approved_at__isnull=True,
+                    status__in=[Order.Status.PENDING_RX, Order.Status.PLACED],
+                ).values_list("order_number", flat=True))
+                transaction.on_commit(lambda image=prescription, numbers=order_numbers: send_prescription_review_email(image, True, numbers))
                 updated += 1
-                total_orders += len(linked_orders)
-        
-        self.message_user(request, f"{updated} prescription(s) approved. {total_orders} order(s) released for payment. Emails sent.")
-    approve_prescriptions.short_description = "Approve selected prescriptions & release orders for payment"
+
+        self.message_user(request, f"{updated} prescription image(s) approved. Review and release each linked order from the pharmacy staff dashboard.")
+    approve_prescriptions.short_description = "Approve selected prescription images for order review"
     
     def reject_prescriptions(self, request, queryset):
         from .email_service import send_prescription_review_email
@@ -420,9 +420,27 @@ class ContactMessageAdmin(admin.ModelAdmin):
 # Remaining models with simple registration
 # ---------------------------------------------------------------------------
 
+@admin.register(PaymentTransaction)
+class PaymentTransactionAdmin(admin.ModelAdmin):
+    list_display = ("order", "amount", "currency", "method", "status", "created_at")
+    list_filter = ("status", "method")
+    search_fields = ("order__order_number", "razorpay_order_id", "razorpay_payment_id")
+    fields = ("order", "amount", "currency", "method", "status", "razorpay_order_id", "razorpay_payment_id", "created_at", "updated_at")
+    readonly_fields = fields
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
 for model in [
     OTPVerification, ActiveSalt, ProductImage, Address,
-    PrescriptionImage, Cart, CartItem, OrderItem, PaymentTransaction,
+    PrescriptionImage, Cart, CartItem, OrderItem,
     ChatLog, DrugInteraction, RefillReminder,
 ]:
     admin.site.register(model)

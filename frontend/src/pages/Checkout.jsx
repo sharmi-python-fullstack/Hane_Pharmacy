@@ -1,4 +1,4 @@
-import { CheckCircle2, CreditCard, LockKeyhole, MapPin, ShieldCheck } from 'lucide-react';
+import { Banknote, CheckCircle2, CreditCard, LockKeyhole, MapPin, ShieldCheck } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
@@ -11,7 +11,7 @@ import usePageData from '../services/usePageData';
 const emptyAddress = { full_name: '', phone: '', line1: '', line2: '', city: '', state: '', postal_code: '', country: 'India' };
 
 function checkoutState(order) {
-  const paid = Boolean(order.payments?.some(payment => payment.status === 'success'));
+  const paid = order.payment_status === 'paid' || Boolean(order.payments?.some(payment => payment.status === 'success'));
   const closed = ['cancelled', 'delivered'].includes(order.status);
   return {
     ...order,
@@ -53,6 +53,7 @@ export default function Checkout() {
   const [placing, setPlacing] = useState(false);
   const [paymentStarting, setPaymentStarting] = useState(false);
   const [paymentReceipt, setPaymentReceipt] = useState(null);
+  const [paymentMethod, setPaymentMethod] = useState('razorpay');
   const [finished, setFinished] = useState();
   const paymentConfig = usePageData('/config/');
   const [resumeError, setResumeError] = useState('');
@@ -163,7 +164,7 @@ export default function Checkout() {
         if (!active) return;
         const updated = checkoutState(order);
         setFinished(updated);
-        if (!updated.pending && !updated.paid && order.status === 'placed' && order.pharmacist_approved_at) {
+        if (!updated.pending && !updated.paid && order.status === 'placed' && order.pharmacist_approved_at && order.payment_method !== 'cash_on_delivery') {
           toast.success('Prescription approved. Opening secure payment…');
           setPaymentStarting(false);
           await payRef.current(order);
@@ -199,6 +200,7 @@ export default function Checkout() {
         shipping_address: address,
         coupon_code: coupon,
         prescription_id: selectedRx || undefined,
+        payment_method: paymentMethod,
       });
       window.sessionStorage.removeItem('hane:checkout-coupon');
       notifyCartCountChange(-cart.items.reduce((count, item) => count + item.quantity, 0));
@@ -207,7 +209,7 @@ export default function Checkout() {
       nav(`/checkout?order=${order.id}`, { replace: true });
       if (result.pending) {
         toast('Your order is awaiting pharmacist approval.');
-      } else {
+      } else if (result.payment_method !== 'cash_on_delivery') {
         await pay(result);
       }
     } catch (error) {
@@ -221,31 +223,34 @@ export default function Checkout() {
     const waitingForPrescription = Boolean(finished.pending);
     const prescriptionRejected = Boolean(finished.rejected);
     const cancelled = finished.status === 'cancelled';
-    const paymentPending = !waitingForPrescription && !cancelled && finished.status !== 'delivered' && !finished.paid;
+    const cashOrder = finished.payment_method === 'cash_on_delivery';
+    const paymentPending = !cashOrder && !waitingForPrescription && !cancelled && finished.status !== 'delivered' && !finished.paid;
     return (
       <div className="wrap page confirmation">
         <CheckCircle2/>
-        <h1>{waitingForPrescription ? 'Prescription review started' : prescriptionRejected ? 'Prescription not approved' : cancelled ? 'Order cancelled' : finished.paid ? 'Payment successful' : 'Complete your payment'}</h1>
+        <h1>{waitingForPrescription ? 'Prescription review started' : prescriptionRejected ? 'Prescription not approved' : cancelled ? 'Order cancelled' : cashOrder ? 'Cash on delivery order confirmed' : finished.paid ? 'Payment successful' : 'Complete your payment'}</h1>
         <ol className="checkout-progress" aria-label="Checkout progress">
           <li aria-current={waitingForPrescription ? 'step' : undefined}>Review</li>
-          <li aria-current={paymentPending ? 'step' : undefined}>Payment</li>
-          <li aria-current={finished.paid ? 'step' : undefined}>Confirmed</li>
+          {!cashOrder && <li aria-current={paymentPending ? 'step' : undefined}>Payment</li>}
+          <li aria-current={!cancelled && (finished.paid || (cashOrder && !waitingForPrescription)) ? 'step' : undefined}>Confirmed</li>
         </ol>
         <p>
           Order <b>{finished.order_number}</b> has been created.{' '}
           {waitingForPrescription
             ? finished.prescription_status === 'approved'
-              ? 'The image is approved. A pharmacist still needs to release payment for the items on this order.'
+              ? 'The image is approved. A pharmacist still needs to approve the items on this order.'
               : 'This page checks automatically for the pharmacist’s decision.'
             : prescriptionRejected
               ? 'The pending order was cancelled and its reserved stock released. Upload a clearer current prescription and place a new order.'
-            : cancelled ? 'Open tracking for the latest order details.' : finished.paid
+            : cancelled ? 'Open tracking for the latest order details.' : cashOrder
+              ? (finished.paid ? 'Cash collection is confirmed.' : 'No online payment is needed. Pay at delivery.')
+              : finished.paid
               ? 'Your payment is confirmed.'
               : 'Payment has not completed yet. Retry below to finish checkout.'}
         </p>
         <div className="confirmation-card">
           <span>Status</span>
-          <b>{waitingForPrescription ? 'Pending pharmacist approval' : cancelled ? 'Cancelled' : finished.paid ? 'Paid successfully' : 'Awaiting payment'}</b>
+          <b>{waitingForPrescription ? 'Pending pharmacist approval' : cancelled ? 'Cancelled' : finished.paid ? 'Paid successfully' : cashOrder ? 'Cash due at delivery' : 'Awaiting payment'}</b>
           <span>Total</span>
           <b>₹{Number(finished.total_amount).toFixed(2)}</b>
         </div>
@@ -269,6 +274,8 @@ export default function Checkout() {
   }
 
   const hasPrescriptionItem = cart.items.some(item => item.product.product_type === 'rx');
+  const cashAvailable = paymentConfig.data?.cash_on_delivery_enabled === true;
+  const razorpayUnavailable = paymentConfig.data?.payment_enabled === false;
   return (
     <div className="wrap page checkout">
       <div>
@@ -326,17 +333,26 @@ export default function Checkout() {
           )}
           <section className="checkout-card">
             <h2><CreditCard/> Payment</h2>
-            <p>{paymentConfig.data?.payment_test_mode ? 'Razorpay Test Mode is enabled. Test payments do not charge real money.' : 'Secure payment opens in Razorpay Checkout.'}</p>
-            {paymentConfig.data?.payment_enabled === false && <p role="alert">Payments are unavailable. Contact the store team to enable Razorpay.</p>}
+            <fieldset className="payment-choices">
+              <legend>Choose a payment method</legend>
+              <label className={paymentMethod === 'razorpay' ? 'selected' : ''}>
+                <input type="radio" name="payment_method" value="razorpay" checked={paymentMethod === 'razorpay'} onChange={() => setPaymentMethod('razorpay')}/>
+                <CreditCard size={18}/><span><strong>Razorpay</strong><small>{razorpayUnavailable ? 'Currently unavailable' : paymentConfig.data?.payment_test_mode ? 'Sandbox · no real charge' : 'Pay securely online'}</small></span>
+              </label>
+              {cashAvailable && <label className={paymentMethod === 'cash_on_delivery' ? 'selected' : ''}>
+                <input type="radio" name="payment_method" value="cash_on_delivery" checked={paymentMethod === 'cash_on_delivery'} onChange={() => setPaymentMethod('cash_on_delivery')}/>
+                <Banknote size={18}/><span><strong>Cash on delivery</strong><small>Pay when your order arrives</small></span>
+              </label>}
+            </fieldset>
             {paymentConfig.error && <button type="button" className="text-link" onClick={paymentConfig.retry}>Recheck Razorpay availability</button>}
-            <div className="secure-line"><LockKeyhole/> Your payment details are handled by Razorpay.</div>
+            {paymentMethod === 'razorpay' && <div className="secure-line"><LockKeyhole/> Your payment details are handled by Razorpay.</div>}
           </section>
-          <button className="primary-btn wide" disabled={placing || paymentStarting || (!hasPrescriptionItem && paymentConfig.data?.payment_enabled === false)}>
+          <button className="primary-btn wide" disabled={placing || paymentStarting || (paymentMethod === 'razorpay' && razorpayUnavailable)}>
             {placing
               ? 'Creating secure order…'
               : hasPrescriptionItem
-                ? 'Submit for pharmacist review — Razorpay opens after approval'
-                : 'Place order & pay with Razorpay'}
+                ? 'Submit for pharmacist review'
+                : paymentMethod === 'cash_on_delivery' ? 'Place cash on delivery order' : 'Place order & pay with Razorpay'}
           </button>
         </form>
       </div>

@@ -149,11 +149,20 @@ class OrderSerializer(serializers.ModelSerializer):
     user_email = serializers.EmailField(source="user.email", read_only=True)
     payments = PaymentTransactionSerializer(many=True, read_only=True)
     prescription_status = serializers.CharField(source="prescription.status", read_only=True)
+    payment_status = serializers.CharField(read_only=True)
 
     class Meta:
         model = Order
         fields = "__all__"
-        read_only_fields = ("order_number", "user", "subtotal", "discount_amount", "tax_amount", "shipping_amount", "total_amount", "rx_approval_required", "pharmacist_approved_by", "pharmacist_approved_at", "delivered_at")
+        read_only_fields = ("order_number", "user", "subtotal", "discount_amount", "tax_amount", "shipping_amount", "total_amount", "rx_approval_required", "pharmacist_approved_by", "pharmacist_approved_at", "delivered_at", "payment_method", "payment_collected_at")
+
+
+class OrderUpdateSerializer(serializers.Serializer):
+    status = serializers.ChoiceField(choices=Order.Status.choices, required=False)
+    status_note = serializers.CharField(required=False, allow_blank=True)
+    tracking_number = serializers.CharField(required=False, allow_blank=True, max_length=120)
+    tracking_url = serializers.URLField(required=False, allow_blank=True)
+    confirm_cash_collected = serializers.BooleanField(required=False, default=False)
 
 
 class ContactMessageSerializer(serializers.ModelSerializer):

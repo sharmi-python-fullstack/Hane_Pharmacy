@@ -14,8 +14,8 @@ function OrderList({ orders }) {
     {!orders.length ?
       <div className="empty small"><Package/><p>No orders yet.</p><Link className="primary-btn" to="/shop">Shop now</Link></div> :
       <div className="order-list">{orders.map(order => {
-        const paid = order.payments?.some(payment => payment.status === 'success');
-        const eligible = !paid && !['pending_rx', 'cancelled', 'delivered'].includes(order.status)
+        const paid = order.payment_status === 'paid' || order.payments?.some(payment => payment.status === 'success');
+        const eligible = order.payment_method !== 'cash_on_delivery' && !paid && !['pending_rx', 'cancelled', 'delivered'].includes(order.status)
           && (!order.rx_approval_required || order.pharmacist_approved_at);
         return <article key={order.id}>
           <div><b>{order.order_number}</b><span>{new Date(order.created_at).toLocaleDateString()}</span></div>
@@ -25,6 +25,7 @@ function OrderList({ orders }) {
             {order.rx_approval_required && !order.pharmacist_approved_at && ['placed', 'pending_rx'].includes(order.status) &&
               <Link className="text-link" to={`/checkout?order=${order.id}`}>Check prescription review</Link>}
             <b>₹{Number(order.total_amount).toFixed(2)}</b>
+            {order.payment_method === 'cash_on_delivery' && <small>{paid ? 'Cash collected' : 'Cash on delivery'}</small>}
             <Link className="text-link" to={`/track-order?order_id=${order.order_number}`}>Track</Link>
             {eligible && <Link className="outline-btn" to={`/checkout?order=${order.id}`}>Pay now</Link>}
           </div>
@@ -36,7 +37,7 @@ function Addresses({addresses,reload}){const[form,setForm]=useState(null);const 
 function Prescriptions({prescriptions,reload}) {
   return <div>
     <h2>Prescriptions</h2>
-    <PrescriptionUploadForm onUploaded={reload} redirectToCheckout={false}/>
+    <PrescriptionUploadForm onUploaded={() => reload()} redirectToCheckout={false}/>
     <div className="prescription-list">{prescriptions.map(prescription => <article key={prescription.id}>
       <PrescriptionPreview id={prescription.id}/>
       <div>

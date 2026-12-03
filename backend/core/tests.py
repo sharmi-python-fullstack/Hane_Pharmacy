@@ -404,6 +404,90 @@ class CheckoutSafetyTests(TestCase):
         self.product.refresh_from_db()
         self.assertEqual(self.product.stock_quantity, 2)
 
+    def test_cash_on_delivery_can_ship_unpaid_and_requires_explicit_payment_at_delivery(self):
+        self.product.product_type = Product.ProductType.OTC
+        self.product.save(update_fields=["product_type"])
+        payload = {"shipping_address": self.address, "payment_method": "cash_on_delivery"}
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post("/api/orders/", payload, format="json")
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(response.data["payment_method"], "cash_on_delivery")
+        self.assertEqual(response.data["payment_status"], "pending")
+        self.assertIsNone(response.data["payment_collected_at"])
+        self.assertIn("Cash on delivery", mail.outbox[-1].body)
+        order_id = response.data["id"]
+        number = response.data["order_number"]
+        url = f"/api/orders/{order_id}/"
+
+        with patch("razorpay.Client") as provider:
+            result = self.client.post("/api/payments/create-order/", {"order_number": number}, format="json")
+        self.assertEqual(result.status_code, 400)
+        provider.assert_not_called()
+        delivery = {"status": "delivered", "confirm_cash_collected": True}
+        self.assertEqual(self.client.patch(url, delivery, format="json").status_code, 403)
+        self.client.force_authenticate(self.admin)
+        for stage in ("processing", "shipped", "out_for_delivery"):
+            with self.captureOnCommitCallbacks(execute=True):
+                update = self.client.patch(url, {"status": stage}, format="json")
+            self.assertEqual(update.status_code, 200, update.data)
+            self.assertEqual(update.data["payment_status"], "pending")
+            self.assertIn("Cash due at delivery", mail.outbox[-1].body)
+
+        self.assertEqual(self.client.patch(url, {"status": "delivered"}, format="json").status_code, 400)
+        self.assertFalse(PaymentTransaction.objects.filter(order_id=order_id).exists())
+        self.assertIsNone(Order.objects.get(pk=order_id).delivered_at)
+        with self.captureOnCommitCallbacks(execute=True):
+            delivered = self.client.patch(url, delivery, format="json")
+        self.assertEqual(delivered.status_code, 200, delivered.data)
+        self.assertEqual(delivered.data["payment_status"], "paid")
+        self.assertIsNotNone(delivered.data["payment_collected_at"])
+        self.assertEqual(PaymentTransaction.objects.get(order_id=order_id).method, "cash_on_delivery")
+        self.assertIn("Cash payment received", mail.outbox[-1].subject)
+        with self.captureOnCommitCallbacks(execute=True) as callbacks:
+            self.assertEqual(self.client.patch(url, delivery, format="json").status_code, 200)
+        self.assertFalse(callbacks)
+        self.assertEqual(PaymentTransaction.objects.filter(order_id=order_id).count(), 1)
+
+    def test_cash_on_delivery_requires_pharmacist_order_review_for_rx_fulfilment(self):
+        prescription = Prescription.objects.create(user=self.user, image="prescriptions/fixture.jpg")
+        response = self.client.post("/api/orders/", {
+            "shipping_address": self.address,
+            "payment_method": "cash_on_delivery",
+            "prescription_id": prescription.pk,
+        }, format="json")
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(response.data["status"], Order.Status.PENDING_RX)
+        url = f"/api/orders/{response.data['id']}/"
+        self.client.force_authenticate(self.admin)
+        self.assertEqual(self.client.patch(url, {"status": "processing"}, format="json").status_code, 400)
+        with self.captureOnCommitCallbacks(execute=True):
+            approved = self.client.post(f"{url}approve_prescription/", {"approve_image": True}, format="json")
+        self.assertEqual(approved.status_code, 200, approved.data)
+        self.assertIn("due when it is delivered", mail.outbox[-1].body)
+        started = self.client.patch(url, {"status": "processing"}, format="json")
+        self.assertEqual(started.status_code, 200, started.data)
+        self.assertEqual(started.data["payment_status"], "pending")
+
+    def test_razorpay_orders_keep_default_and_can_only_ship_after_confirmed_payment(self):
+        self.product.product_type = Product.ProductType.OTC
+        self.product.save(update_fields=["product_type"])
+        response = self.client.post("/api/orders/", {"shipping_address": self.address}, format="json")
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(response.data["payment_method"], "razorpay")
+        self.assertEqual(response.data["payment_status"], "pending")
+        order_id = response.data["id"]
+        url = f"/api/orders/{order_id}/"
+        self.client.force_authenticate(self.admin)
+        self.assertEqual(self.client.patch(url, {"status": "shipped"}, format="json").status_code, 400)
+        self.assertEqual(self.client.patch(url, {"status": "delivered", "confirm_cash_collected": True}, format="json").status_code, 400)
+        order = Order.objects.get(pk=order_id)
+        PaymentTransaction.objects.create(order=order, amount=order.total_amount, status=PaymentTransaction.Status.SUCCESS)
+        shipping = self.client.patch(url, {"status": "shipped"}, format="json")
+        self.assertEqual(shipping.status_code, 200, shipping.data)
+        self.assertEqual(shipping.data["payment_status"], "paid")
+        self.assertIsNone(shipping.data["payment_collected_at"])
+        self.assertEqual(self.client.get(url).data["payment_status"], "paid")
+
     @override_settings(RAZORPAY_KEY_ID="rzp_test_fixture", RAZORPAY_KEY_SECRET="synthetic-test-secret")
     @patch("razorpay.Client")
     def test_test_mode_order_opens_after_approval_and_verifies_one_capture(self, razorpay_client):

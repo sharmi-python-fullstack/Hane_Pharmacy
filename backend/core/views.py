@@ -30,10 +30,11 @@ from .email_service import (send_abandoned_cart_email, send_newsletter_welcome_e
 from .models import (ActiveSalt, Address, Cart, CartItem, Category, ChatLog, ContactMessage, Coupon, HeroBanner,
                      MedicalBrand, NewsletterSubscriber, Order, OrderItem, OTPVerification, PaymentTransaction,
                      Prescription, PrescriptionImage, Product, ProductImage, SiteContentCMS, User, razorpay_test_ready)
+from .order_workflow import update_order
 from .permissions import IsAdminRole, IsPharmacistOrAdmin
 from .serializers import (ActiveSaltSerializer, AddressSerializer, CartItemSerializer, CartSerializer, CategorySerializer,
                           ChatLogSerializer, ContactMessageSerializer, CouponSerializer, HeroBannerSerializer,
-                          MedicalBrandSerializer, NewsletterAdminSerializer, NewsletterSerializer, OrderSerializer, PasswordResetSerializer,
+                          MedicalBrandSerializer, NewsletterAdminSerializer, NewsletterSerializer, OrderSerializer, OrderUpdateSerializer, PasswordResetSerializer,
                           PaymentTransactionSerializer, PrescriptionSerializer, ProductDetailSerializer, ProductImageSerializer,
                           ProductListSerializer, SiteContentSerializer, UserAdminSerializer, UserSerializer)
 
@@ -317,7 +318,7 @@ class PrescriptionViewSet(viewsets.ModelViewSet):
     http_method_names = ["get", "post", "head", "options"]
 
     def get_queryset(self):
-        qs = Prescription.objects.select_related("user", "reviewed_by")
+        qs = Prescription.objects.select_related("user", "reviewed_by").order_by("-created_at", "-pk")
         return qs if self.request.user.is_staff_member else qs.filter(user=self.request.user)
 
     def perform_create(self, serializer):
@@ -417,6 +418,9 @@ class OrderViewSet(viewsets.ModelViewSet):
 
     @transaction.atomic
     def create(self, request, *args, **kwargs):
+        payment_method = request.data.get("payment_method", Order.PaymentMethod.RAZORPAY)
+        if payment_method not in Order.PaymentMethod.values:
+            return Response({"payment_method": "Choose Razorpay or Cash on delivery."}, status=400)
         cart = Cart.objects.select_for_update().prefetch_related("items__product__active_salts").filter(user=request.user).first()
         if not cart or not cart.items.exists(): return Response({"detail": "Your cart is empty."}, status=400)
         items = list(cart.items.all())
@@ -453,7 +457,20 @@ class OrderViewSet(viewsets.ModelViewSet):
         shipping = Decimal("0") if taxable >= 499 else Decimal("49")
         # Every Rx order requires a pharmacist to verify its actual items, even if an uploaded image was previously approved.
         status_value = Order.Status.PENDING_RX if rx_items else Order.Status.PLACED
-        order = Order.objects.create(user=request.user, shipping_address=address, prescription=prescription, status=status_value, coupon=coupon, subtotal=subtotal, discount_amount=discount, tax_amount=tax, shipping_amount=shipping, total_amount=taxable + tax + shipping, rx_approval_required=bool(rx_items))
+        order = Order.objects.create(
+            user=request.user,
+            shipping_address=address,
+            prescription=prescription,
+            status=status_value,
+            coupon=coupon,
+            subtotal=subtotal,
+            discount_amount=discount,
+            tax_amount=tax,
+            shipping_amount=shipping,
+            total_amount=taxable + tax + shipping,
+            rx_approval_required=bool(rx_items),
+            payment_method=payment_method,
+        )
         for item in items:
             product = item.product
             OrderItem.objects.create(order=order, product=product, product_name=product.name, sku=product.sku, image_url=product.image_url, active_salt=", ".join(product.active_salts.values_list("name", flat=True)), unit_price=product.price, quantity=item.quantity, subtotal=product.price * item.quantity)
@@ -463,20 +480,17 @@ class OrderViewSet(viewsets.ModelViewSet):
         return Response(OrderSerializer(order).data, status=201)
 
     def partial_update(self, request, *args, **kwargs):
+        if not request.user.is_staff_member:
+            return Response({"detail": "Only staff can update orders."}, status=403)
         order = self.get_object()
-        if not request.user.is_staff_member: return Response({"detail": "Only staff can update orders."}, status=403)
-        new_status = request.data.get("status", order.status)
-        if new_status not in Order.Status.values: return Response({"detail": "Invalid order status."}, status=400)
-        if new_status in {Order.Status.PROCESSING, Order.Status.SHIPPED, Order.Status.OUT_FOR_DELIVERY, Order.Status.DELIVERED}:
-            if order.rx_approval_required and not order.pharmacist_approved_at:
-                return Response({"detail": "A pharmacist must approve this order first."}, status=400)
-            if not order.payments.filter(status=PaymentTransaction.Status.SUCCESS).exists():
-                return Response({"detail": "Payment must be confirmed before fulfilment."}, status=400)
-        allowed = {"status", "status_note", "tracking_number", "tracking_url"}
-        for key in allowed:
-            if key in request.data: setattr(order, key, request.data[key])
-        if order.status == Order.Status.DELIVERED and not order.delivered_at: order.delivered_at = timezone.now()
-        order.save()
+        serializer = OrderUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        changes = dict(serializer.validated_data)
+        confirmed_cash = changes.pop("confirm_cash_collected", False)
+        try:
+            order = update_order(order.pk, changes, confirm_cash_collected=confirmed_cash)
+        except ValidationError as error:
+            return Response({"detail": error.messages[0]}, status=400)
         return Response(OrderSerializer(order).data)
 
     @action(detail=True, methods=["post"], permission_classes=[IsPharmacistOrAdmin])
@@ -505,7 +519,10 @@ class OrderViewSet(viewsets.ModelViewSet):
         order.pharmacist_approved_by = request.user
         order.pharmacist_approved_at = timezone.now()
         order.status = Order.Status.PLACED
-        order.status_note = "Prescription and order items approved for payment."
+        order.status_note = (
+            "Prescription and order items approved for dispatch. Cash is due on delivery."
+            if order.is_cash_on_delivery else "Prescription and order items approved for payment."
+        )
         order.save(update_fields=["pharmacist_approved_by", "pharmacist_approved_at", "status", "status_note", "updated_at"])
         return Response(OrderSerializer(order).data)
 
@@ -516,6 +533,8 @@ class RazorpayCreateOrderView(APIView):
     @transaction.atomic
     def post(self, request):
         order = get_object_or_404(Order.objects.select_for_update(), order_number=request.data.get("order_number"), user=request.user)
+        if order.is_cash_on_delivery:
+            return Response({"detail": "This order is payable by cash on delivery."}, status=400)
         if order.items.filter(sku=Product.TEST_RX_SKU).exists() and not razorpay_test_ready():
             return Response({"detail": "This order can only be paid in Razorpay Test Mode."}, status=503)
         if order.status in {Order.Status.CANCELLED, Order.Status.DELIVERED} or (order.rx_approval_required and not order.pharmacist_approved_at): return Response({"detail": "This order is not eligible for payment or awaits pharmacist approval."}, status=400)
@@ -550,6 +569,8 @@ class RazorpayVerifyView(APIView):
         payment = get_object_or_404(PaymentTransaction, razorpay_order_id=callback["razorpay_order_id"], order__user=request.user)
         Order.objects.select_for_update().get(pk=payment.order_id)
         payment.refresh_from_db()
+        if payment.order.is_cash_on_delivery:
+            return Response({"detail": "This order is payable by cash on delivery."}, status=400)
         if payment.order.items.filter(sku=Product.TEST_RX_SKU).exists() and not razorpay_test_ready():
             return Response({"detail": "This order can only be paid in Razorpay Test Mode."}, status=503)
         if payment.status == PaymentTransaction.Status.SUCCESS:
@@ -680,6 +701,7 @@ class ConfigView(APIView):
             "frontend_url": settings.FRONTEND_URL,
             "payment_enabled": bool(settings.RAZORPAY_KEY_ID and settings.RAZORPAY_KEY_SECRET),
             "payment_test_mode": razorpay_test_ready(),
+            "cash_on_delivery_enabled": True,
         })
 
 

@@ -107,7 +107,7 @@ export default function Admin() {
     setApprovingOrder(order.id);
     try {
       await api.post(`/orders/${order.id}/approve_prescription/`, { approve_image: approveImage });
-      toast.success(`Payment released for ${order.order_number}.`);
+      toast.success(order.payment_method === 'cash_on_delivery' ? `Cash on delivery order ${order.order_number} approved.` : `Payment released for ${order.order_number}.`);
       await load();
     } catch (error) {
       toast.error(endpointError(error));
@@ -228,18 +228,22 @@ function Manager({ config, rows, edit, remove, pharmacist, approveOrder, saveOrd
 
 function OrderLifecycleEditor({ order, onSave }) {
   const [saving, setSaving] = useState(false);
+  const cashOrder = order.payment_method === 'cash_on_delivery';
   const [values, setValues] = useState({
     status: order.status,
     tracking_number: order.tracking_number || '',
     tracking_url: order.tracking_url || '',
     status_note: order.status_note || '',
+    confirm_cash_collected: false,
   });
   const set = (key, value) => setValues(current => ({ ...current, [key]: value }));
+  const mustConfirmCash = cashOrder && values.status === 'delivered' && order.payment_status !== 'paid';
   const save = async () => {
     setSaving(true);
     try { await onSave(order, values); } finally { setSaving(false); }
   };
   return <div className="order-lifecycle">
+    {cashOrder && <strong>{order.payment_status === 'paid' ? 'Cash collected' : 'Cash on delivery'}</strong>}
     <label>Status<select value={values.status} onChange={event => set('status', event.target.value)}>
       {[
         ['placed', 'Order placed'], ['pending_rx', 'Pending pharmacist approval'], ['processing', 'Processing'],
@@ -250,7 +254,11 @@ function OrderLifecycleEditor({ order, onSave }) {
     <label>Tracking number<input value={values.tracking_number} onChange={event => set('tracking_number', event.target.value)}/></label>
     <label>Tracking link<input type="url" value={values.tracking_url} onChange={event => set('tracking_url', event.target.value)} placeholder="https://..."/></label>
     <label>Customer note<textarea rows="2" value={values.status_note} onChange={event => set('status_note', event.target.value)}/></label>
-    <button className="primary-btn" type="button" disabled={saving} onClick={save}>{saving ? 'Saving…' : 'Save update'}</button>
+    {mustConfirmCash && <label className="order-cash-confirm">
+      <input type="checkbox" checked={values.confirm_cash_collected} onChange={event => set('confirm_cash_collected', event.target.checked)}/>
+      Cash was collected at delivery
+    </label>}
+    <button className="primary-btn" type="button" disabled={saving || (mustConfirmCash && !values.confirm_cash_collected)} onClick={save}>{saving ? 'Saving…' : 'Save update'}</button>
   </div>;
 }
 
@@ -269,7 +277,7 @@ function PrescriptionQueue({ rows, review, orders, release, approvingOrder }) {
           <b>{order.order_number}</b>
           <ul>{order.items.map(item => <li key={item.id}>{item.product_name} × {item.quantity}</li>)}</ul>
           <button className="primary-btn" type="button" disabled={approvingOrder !== null} onClick={() => release(order, true)}>
-            {approvingOrder === order.id ? 'Releasing payment…' : 'Approve this order and release payment'}
+            {approvingOrder === order.id ? 'Approving order…' : order.payment_method === 'cash_on_delivery' ? 'Approve cash on delivery order' : 'Approve this order and release payment'}
           </button>
         </div>)}
       </div>

@@ -324,6 +324,10 @@ class Coupon(TimeStampedModel):
 
 
 class Order(TimeStampedModel):
+    class PaymentMethod(models.TextChoices):
+        RAZORPAY = "razorpay", "Razorpay"
+        CASH_ON_DELIVERY = "cash_on_delivery", "Cash on delivery"
+
     class Status(models.TextChoices):
         PLACED = "placed", "Order Placed"
         PENDING_RX = "pending_rx", "Pending pharmacist approval"
@@ -347,6 +351,8 @@ class Order(TimeStampedModel):
     tax_amount = models.DecimalField(max_digits=10, decimal_places=2, default=0)
     shipping_amount = models.DecimalField(max_digits=10, decimal_places=2, default=0)
     total_amount = models.DecimalField(max_digits=10, decimal_places=2)
+    payment_method = models.CharField(max_length=20, choices=PaymentMethod.choices, default=PaymentMethod.RAZORPAY)
+    payment_collected_at = models.DateTimeField(null=True, blank=True, editable=False)
     rx_approval_required = models.BooleanField(default=False)
     pharmacist_approved_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name="approved_orders")
     pharmacist_approved_at = models.DateTimeField(null=True, blank=True)
@@ -354,6 +360,27 @@ class Order(TimeStampedModel):
 
     class Meta:
         ordering = ["-created_at"]
+
+    @property
+    def is_cash_on_delivery(self):
+        return self.payment_method == self.PaymentMethod.CASH_ON_DELIVERY
+
+    @property
+    def has_confirmed_payment(self):
+        if self.is_cash_on_delivery:
+            return self.payment_collected_at is not None
+        if self.pk is None:
+            return False
+        cached_payments = getattr(self, "_prefetched_objects_cache", {}).get("payments")
+        if cached_payments is not None:
+            return any(payment.status == PaymentTransaction.Status.SUCCESS for payment in cached_payments)
+        return self.payments.filter(status=PaymentTransaction.Status.SUCCESS).exists()
+
+    @property
+    def payment_status(self):
+        if self.has_confirmed_payment:
+            return "paid"
+        return "cancelled" if self.status == self.Status.CANCELLED else "pending"
 
     def save(self, *args, **kwargs):
         if not self.order_number:

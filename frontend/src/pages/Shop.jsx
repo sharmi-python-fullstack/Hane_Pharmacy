@@ -6,19 +6,58 @@ import api, { getAll } from '../services/api';
 import ProductCard from '../components/ProductCard';
 import { copyValue, useSiteCopy } from '../services/siteCopy';
 
+let facetRequest;
+let facetExpiresAt = 0;
+
+function loadFacets() {
+  if (!facetRequest || Date.now() >= facetExpiresAt) {
+    facetExpiresAt = Date.now() + 60000;
+    facetRequest = Promise.all([getAll('/categories/'), getAll('/brands/')]).catch(error => {
+      facetRequest = undefined;
+      throw error;
+    });
+  }
+  return facetRequest;
+}
+
 export default function Shop() {
   const [params, setParams] = useSearchParams();
   const [products, setProducts] = useState([]), [categories, setCategories] = useState([]), [brands, setBrands] = useState([]);
   const [loading, setLoading] = useState(true), [error, setError] = useState(''), [filtersOpen, setFiltersOpen] = useState(false), [meta, setMeta] = useState({});
   const search = params.get('search') || '', page = Math.max(1, Number(params.get('page')) || 1);
+  const queryString = params.toString();
   const coupon = params.get('coupon') || '';
   const [searchInput, setSearchInput] = useState(search);
+  const [retry, setRetry] = useState(0);
   const siteCopy = useSiteCopy();
   const c = (path, fallback) => copyValue(siteCopy, path, fallback);
-  useEffect(() => { getAll('/categories/').then(setCategories).catch(() => {}); getAll('/brands/').then(setBrands).catch(() => {}); }, []);
+  useEffect(() => {
+    let active = true;
+    loadFacets().then(([categoryOptions, brandOptions]) => {
+      if (!active) return;
+      setCategories(categoryOptions);
+      setBrands(brandOptions);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, []);
   useEffect(() => setSearchInput(search), [search]);
   useEffect(() => { if (coupon) window.sessionStorage.setItem('hane:checkout-coupon', coupon.toUpperCase()); }, [coupon]);
-  useEffect(() => { let live = true; setLoading(true); setError(''); api.get(`/products/?${params.toString()}`).then(({data}) => { if (live) { setProducts(data.results || data); setMeta({count: data.count, next: data.next, previous: data.previous}); } }).catch(() => { if (live) setError('Could not load products. Please try again.'); }).finally(() => { if (live) setLoading(false); }); return () => { live = false; }; }, [params]);
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    setLoading(true);
+    setError('');
+    api.get(`/products/?${queryString}`, { signal, timeout: 55000 }).then(({ data }) => {
+      if (signal.aborted) return;
+      setProducts(data.results || data);
+      setMeta({ count: data.count, next: data.next, previous: data.previous });
+    }).catch(() => {
+      if (!signal.aborted) setError('Could not load products. Please try again.');
+    }).finally(() => {
+      if (!signal.aborted) setLoading(false);
+    });
+    return () => controller.abort();
+  }, [queryString, retry]);
   const set = (key, value) => { const n = new URLSearchParams(params); value ? n.set(key, value) : n.delete(key); if (key !== 'page') n.delete('page'); setParams(n); };
   const clear = () => setParams({});
   const submitSearch = event => { event.preventDefault(); set('search', searchInput.trim()); };
@@ -37,9 +76,9 @@ export default function Shop() {
     <div className="shop-layout">
       <Filters className={filtersOpen ? 'open' : ''} onClose={() => setFiltersOpen(false)} params={params} set={set} clear={clear} categories={categories} brands={brands}/>
       <section aria-live="polite">
-        <div className="shop-results-bar"><b>{loading ? 'Loading…' : `${meta.count ?? products.length} products`}</b><label>Sort <select value={params.get('ordering') || ''} onChange={e => set('ordering', e.target.value)}><option value="">Recommended</option><option value="price">Price: low to high</option><option value="-price">Price: high to low</option><option value="-rating">Top rated</option></select></label></div>
+        <div className="shop-results-bar"><b>{loading ? 'Loading…' : error ? 'Products unavailable' : `${meta.count ?? products.length} products${search ? ` matching “${search}”` : ''}`}</b><label>Sort <select value={params.get('ordering') || ''} onChange={e => set('ordering', e.target.value)}><option value="">Recommended</option><option value="price">Price: low to high</option><option value="-price">Price: high to low</option><option value="-rating">Top rated</option></select></label></div>
         {loading ? <div className="loading-grid">{[1,2,3,4,5,6].map(i => <div key={i}/>)}</div>
-          : error ? <div className="empty"><p>{error}</p><button className="outline-btn" onClick={() => setParams(new URLSearchParams(params))}>Try again</button></div>
+          : error ? <div className="empty"><p>{error}</p><button className="outline-btn" onClick={() => setRetry(attempt => attempt + 1)}>Try again</button></div>
             : products.length ? <><div className="product-grid shop-grid">{products.map(product => <ProductCard key={product.id} product={product}/>)}</div><nav className="pagination" aria-label="Product pages"><button className="outline-btn" disabled={!meta.previous} onClick={() => set('page', String(page - 1))}>Previous</button><span>Page {page}{meta.count ? ` of ${Math.ceil(meta.count / 12)}` : ''}</span><button className="outline-btn" disabled={!meta.next} onClick={() => set('page', String(page + 1))}>Next</button></nav></>
               : <div className="empty"><h2>No products found</h2><p>Try a broader search or remove one of the filters.</p><button className="outline-btn" onClick={clear}>Clear filters</button></div>}
       </section>
