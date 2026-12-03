@@ -239,6 +239,7 @@ class PrescriptionAdmin(admin.ModelAdmin):
         from django.db import transaction
         
         updated = 0
+        total_orders = 0
         for prescription in queryset.filter(status__in=["pending", "processing"]):
             with transaction.atomic():
                 prescription.status = Prescription.Status.APPROVED
@@ -251,9 +252,9 @@ class PrescriptionAdmin(admin.ModelAdmin):
                 linked_orders = list(
                     Order.objects.select_for_update().filter(
                         prescription=prescription,
-                        status=Order.Status.PENDING_RX,
-                        rx_approval_required=True
-                    )
+                        rx_approval_required=True,
+                        pharmacist_approved_at__isnull=True
+                    ).exclude(status__in=[Order.Status.CANCELLED, Order.Status.DELIVERED])
                 )
                 order_numbers = [o.order_number for o in linked_orders]
                 
@@ -278,8 +279,9 @@ class PrescriptionAdmin(admin.ModelAdmin):
                     pass
                 
                 updated += 1
+                total_orders += len(linked_orders)
         
-        self.message_user(request, f"{updated} prescription(s) approved. {len(linked_orders)} order(s) released for payment. Emails sent.")
+        self.message_user(request, f"{updated} prescription(s) approved. {total_orders} order(s) released for payment. Emails sent.")
     approve_prescriptions.short_description = "Approve selected prescriptions & release orders for payment"
     
     def reject_prescriptions(self, request, queryset):
