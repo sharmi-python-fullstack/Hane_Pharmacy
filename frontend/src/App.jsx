@@ -15,6 +15,7 @@ import Unsubscribe from './pages/Unsubscribe';
 import Admin from './pages/Admin';
 import Wishlist from './pages/Wishlist';
 import { getUser } from './services/auth';
+import PageState, { PageErrorBoundary } from './components/PageState';
 import './StorefrontMotion.css';
 
 const StorePage = ({ children }) => <Layout>{children}</Layout>;
@@ -30,6 +31,7 @@ export default function App() {
 
   return <>
     <ScrollToTop/>
+    <PageErrorBoundary key={location.pathname}>
     <div className="route-transition" key={location.pathname}>
       <Routes location={location}>
         <Route path="/" element={<StorePage><Home/></StorePage>}/>
@@ -49,8 +51,9 @@ export default function App() {
         <Route path="/terms" element={<StorePage><Legal contentKey="terms"/></StorePage>}/>
         <Route path="/unsubscribe/:token" element={<StorePage><Unsubscribe/></StorePage>}/>
         <Route path="/admin" element={<Admin/>}/>
-        <Route path="*" element={<Navigate to="/" replace/>}/>
+        <Route path="*" element={<StorePage><PageState title="Page not found" error="This link may have moved."/></StorePage>}/>
       </Routes>
     </div>
+    </PageErrorBoundary>
   </>;
 }

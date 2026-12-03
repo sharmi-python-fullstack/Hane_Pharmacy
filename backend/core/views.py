@@ -364,7 +364,8 @@ class PrescriptionViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=["post"], permission_classes=[IsPharmacistOrAdmin])
     @transaction.atomic
     def review(self, request, pk=None):
-        prescription = self.get_object(); decision = request.data.get("status")
+        prescription = get_object_or_404(Prescription.objects.select_for_update(), pk=pk)
+        decision = request.data.get("status")
         if decision not in {Prescription.Status.APPROVED, Prescription.Status.REJECTED}: return Response({"detail": "Use approved or rejected."}, status=400)
         pharmacist_notes = request.data.get("pharmacist_notes", "")
         if not isinstance(pharmacist_notes, str):
@@ -403,7 +404,16 @@ class OrderViewSet(viewsets.ModelViewSet):
     queryset = Order.objects.select_related("user", "prescription").prefetch_related("items", "payments")
 
     def get_queryset(self):
-        return self.queryset if self.request.user.is_staff_member else self.queryset.filter(user=self.request.user)
+        if not self.request.user.is_staff_member:
+            return self.queryset.filter(user=self.request.user)
+        if self.request.query_params.get("awaiting_rx") == "true":
+            return self.queryset.filter(
+                prescription__isnull=False,
+                rx_approval_required=True,
+                pharmacist_approved_at__isnull=True,
+                status__in=[Order.Status.PENDING_RX, Order.Status.PLACED],
+            )
+        return self.queryset
 
     @transaction.atomic
     def create(self, request, *args, **kwargs):
@@ -470,10 +480,33 @@ class OrderViewSet(viewsets.ModelViewSet):
         return Response(OrderSerializer(order).data)
 
     @action(detail=True, methods=["post"], permission_classes=[IsPharmacistOrAdmin])
+    @transaction.atomic
     def approve_prescription(self, request, pk=None):
-        order = self.get_object()
-        if not order.rx_approval_required or order.status != Order.Status.PENDING_RX or not order.prescription or order.prescription.status != Prescription.Status.APPROVED or (order.prescription.expires_on and order.prescription.expires_on < timezone.localdate()): return Response({"detail": "A valid associated prescription must be approved first."}, status=400)
-        order.pharmacist_approved_by = request.user; order.pharmacist_approved_at = timezone.now(); order.status = Order.Status.PLACED; order.status_note = "Prescription approved by pharmacist."; order.save()
+        prescription_id = self.get_object().prescription_id
+        if not prescription_id:
+            return Response({"detail": "This order does not have a prescription to review."}, status=400)
+
+        prescription = get_object_or_404(Prescription.objects.select_for_update(), pk=prescription_id)
+        order = get_object_or_404(Order.objects.select_for_update(), pk=pk, prescription=prescription)
+        if not order.rx_approval_required or order.status not in {Order.Status.PENDING_RX, Order.Status.PLACED}:
+            return Response({"detail": "This order is not awaiting prescription approval."}, status=400)
+        if order.pharmacist_approved_at:
+            return Response(OrderSerializer(order).data)
+        if prescription.user_id != order.user_id or prescription.status == Prescription.Status.REJECTED or (prescription.expires_on and prescription.expires_on < timezone.localdate()):
+            return Response({"detail": "A valid, current prescription is required."}, status=400)
+        if prescription.status != Prescription.Status.APPROVED:
+            if request.data.get("approve_image") is not True:
+                return Response({"detail": "Review and approve the uploaded image for this order first."}, status=400)
+            prescription.status = Prescription.Status.APPROVED
+            prescription.reviewed_by = request.user
+            prescription.reviewed_at = timezone.now()
+            prescription.save(update_fields=["status", "reviewed_by", "reviewed_at", "updated_at"])
+
+        order.pharmacist_approved_by = request.user
+        order.pharmacist_approved_at = timezone.now()
+        order.status = Order.Status.PLACED
+        order.status_note = "Prescription and order items approved for payment."
+        order.save(update_fields=["pharmacist_approved_by", "pharmacist_approved_at", "status", "status_note", "updated_at"])
         return Response(OrderSerializer(order).data)
 
 

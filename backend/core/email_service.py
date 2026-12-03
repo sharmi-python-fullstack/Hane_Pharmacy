@@ -143,22 +143,43 @@ def send_payment_confirmation_email(order, payment):
 def send_order_status_email(order, status, note=""):
     display = dict(order.Status.choices).get(status, status.replace("_", " ").title())
     status_messages = {
-        order.Status.PROCESSING: "Our pharmacy team is preparing your order.",
-        order.Status.SHIPPED: "Your order has been handed to the courier.",
-        order.Status.OUT_FOR_DELIVERY: "Your order is out for delivery today.",
-        order.Status.DELIVERED: "Your order has been delivered. We hope everything arrived safely.",
+        order.Status.PLACED: "Your order has been confirmed and is being prepared for processing.",
+        order.Status.PROCESSING: "Our pharmacy team is carefully preparing your order.",
+        order.Status.SHIPPED: "Great news! Your order has been handed to the courier and is on its way.",
+        order.Status.OUT_FOR_DELIVERY: "Your order is out for delivery today — keep an eye out!",
+        order.Status.DELIVERED: "Your order has been delivered. We hope everything arrived safely. Thank you for choosing Hane Pharmacy.",
         order.Status.CANCELLED: "Your order has been cancelled.",
         order.Status.DELAYED: "Your delivery is delayed. We are working to get it to you as soon as possible.",
     }
+    # Status-specific icon and colour
+    status_config = {
+        order.Status.PLACED: ("✅", "#087169"),
+        order.Status.PROCESSING: ("⚙️", "#0369a1"),
+        order.Status.SHIPPED: ("📦", "#0369a1"),
+        order.Status.OUT_FOR_DELIVERY: ("🚚", "#a16207"),
+        order.Status.DELIVERED: ("🎉", "#15803d"),
+        order.Status.CANCELLED: ("❌", "#be123c"),
+        order.Status.DELAYED: ("⏳", "#a16207"),
+    }
+    icon, colour = status_config.get(status, ("📋", "#334155"))
     extra = ""
     if status == order.Status.CANCELLED:
         extra = "<p class=\"card\">This order has been cancelled. If a successful payment needs a refund, our team will contact you with the next steps.</p>"
     elif status == order.Status.DELAYED:
         extra = "<p class=\"card\">We are sorry this delivery is delayed. We are working to get it to you as soon as possible.</p>"
-    elif status != order.Status.CANCELLED and order.tracking_url:
+    elif status not in (order.Status.CANCELLED, order.Status.PENDING_RX) and order.tracking_url:
         extra = f"<p><a class=\"button\" href=\"{escape(order.tracking_url)}\">Open courier tracking</a></p>"
     message = status_messages.get(status, f"Your order status is now {display}.")
-    body = f"<p>Your order <strong>{escape(order.order_number)}</strong> is now <strong>{escape(display)}</strong>.</p><p>{escape(message)}</p>{f'<p>{escape(note)}</p>' if note else ''}{extra}<p><a class=\"button\" href=\"{settings.FRONTEND_URL}/track-order?order_id={escape(order.order_number)}\">View order tracking</a></p>"
+    # Build a visual status badge
+    badge = f'<div style="display:inline-block;background:{colour};color:#fff;padding:5px 14px;border-radius:99px;font-size:14px;font-weight:bold;margin:12px 0">{icon} {escape(display)}</div>'
+    body = (
+        f"<p>Your order <strong>{escape(order.order_number)}</strong> has been updated.</p>"
+        f"{badge}"
+        f"<p>{escape(message)}</p>"
+        f"{f'<p class=\"card\">{escape(note)}</p>' if note else ''}"
+        f"{extra}"
+        f"<p><a class=\"button\" href=\"{settings.FRONTEND_URL}/track-order?order_id={escape(order.order_number)}\">View order tracking</a></p>"
+    )
     text = f"Order {order.order_number}: {display}. {message} {note} Track your order: {settings.FRONTEND_URL}/track-order?order_id={order.order_number}"
     return _send(f"Order {order.order_number}: {display}", order.user.email, text, _layout("Order update", body))
 

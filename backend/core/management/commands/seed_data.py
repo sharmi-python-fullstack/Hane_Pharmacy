@@ -23,7 +23,7 @@ class Command(BaseCommand):
                 "mrp": Decimal("10.00"),
                 "stock_quantity": 1000,
                 "is_demo": False,
-                "image_url": "/products/hane-001.svg",
+                "image_url": "https://images.unsplash.com/photo-1584308666744-24d5c474f2ae?auto=format&fit=crop&w=400&q=80",
                 "description": "Fictional item for testing prescription review and Razorpay sandbox checkout. Use a sample image with fictional details. No medicine is supplied or dispatched.",
             },
         )

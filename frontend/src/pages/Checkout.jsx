@@ -315,10 +315,12 @@ export default function Checkout() {
                 <option value="">Select uploaded prescription</option>
                 {prescriptions.map(item => <option value={item.id} key={item.id}>{item.created_at.slice(0, 10)} — {item.status}</option>)}
               </select>
-              <PrescriptionUploadForm onUploaded={prescription => {
-                setPrescriptions(current => [prescription, ...current.filter(item => item.id !== prescription.id)]);
-                setSelectedRx(String(prescription.id));
-              }}/>
+              <PrescriptionUploadForm
+                onUploaded={prescription => {
+                  setPrescriptions(current => [prescription, ...current.filter(item => item.id !== prescription.id)]);
+                  setSelectedRx(String(prescription.id));
+                }}
+              />
               <Link to="/account?tab=prescriptions" className="text-link">Manage prescriptions</Link>
             </section>
           )}
@@ -330,7 +332,11 @@ export default function Checkout() {
             <div className="secure-line"><LockKeyhole/> Your payment details are handled by Razorpay.</div>
           </section>
           <button className="primary-btn wide" disabled={placing || paymentStarting || (!hasPrescriptionItem && paymentConfig.data?.payment_enabled === false)}>
-            {placing ? 'Creating secure order…' : hasPrescriptionItem ? 'Submit for pharmacist review' : 'Place order & pay securely'}
+            {placing
+              ? 'Creating secure order…'
+              : hasPrescriptionItem
+                ? 'Submit for pharmacist review — Razorpay opens after approval'
+                : 'Place order & pay with Razorpay'}
           </button>
         </form>
       </div>

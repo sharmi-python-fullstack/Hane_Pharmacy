@@ -28,6 +28,8 @@ const configs = {
 };
 const tabs = ['products', 'product-images', 'salts', 'categories', 'brands', 'banners', 'content', 'coupons', 'orders', 'prescriptions', 'payments', 'users', 'newsletter-subscribers', 'contact', 'chat-logs'];
 const list = data => data?.results || data || [];
+const awaitsReview = order => order.rx_approval_required && !order.pharmacist_approved_at
+  && ['pending_rx', 'placed'].includes(order.status);
 const keyFor = (resource, row) => ['products', 'categories', 'brands', 'salts', 'content'].includes(resource) ? (row.slug || row.key) : row.id;
 const hiddenEditorFields = new Set(['id', 'created_at', 'updated_at', 'image', 'logo', 'avatar']);
 const longTextFields = new Set(['body', 'description', 'usage_instructions', 'warnings', 'message', 'answer', 'question', 'admin_note']);
@@ -43,12 +45,19 @@ export default function Admin() {
   const [nestedDraft, setNestedDraft] = useState({});
   const [editorMode, setEditorMode] = useState('fields');
   const [prescriptions, setPrescriptions] = useState([]);
+  const [rxOrders, setRxOrders] = useState([]);
+  const [approvingOrder, setApprovingOrder] = useState(null);
   const config = configs[tab];
   const pharmacist = getUser()?.role === 'pharmacist';
   const load = async () => {
     try {
       if (tab === 'dashboard') { setDashboard((await api.get('/dashboard/')).data); return; }
-      if (tab === 'prescriptions') { setPrescriptions(await getAll('/prescriptions/')); return; }
+      if (tab === 'prescriptions') {
+        const [documents, orders] = await Promise.all([getAll('/prescriptions/'), getAll('/orders/?awaiting_rx=true')]);
+        setPrescriptions(documents);
+        setRxOrders(orders.filter(awaitsReview));
+        return;
+      }
       setRows(await getAll(`/${tab}/`));
     } catch (error) { toast.error(endpointError(error)); }
   };
@@ -94,8 +103,17 @@ export default function Admin() {
   const review = async (prescription, decision) => {
     try { await api.post(`/prescriptions/${prescription.id}/review/`, { status: decision, pharmacist_notes: decision === 'approved' ? 'Approved by Hane pharmacist.' : 'Please upload a clearer valid prescription.' }); toast.success(`Prescription ${decision}`); load(); } catch (error) { toast.error(endpointError(error)); }
   };
-  const approveOrder = async order => {
-    try { await api.post(`/orders/${order.id}/approve_prescription/`); toast.success('Order prescription approved.'); load(); } catch (error) { toast.error(endpointError(error)); }
+  const approveOrder = async (order, approveImage = false) => {
+    setApprovingOrder(order.id);
+    try {
+      await api.post(`/orders/${order.id}/approve_prescription/`, { approve_image: approveImage });
+      toast.success(`Payment released for ${order.order_number}.`);
+      await load();
+    } catch (error) {
+      toast.error(endpointError(error));
+    } finally {
+      setApprovingOrder(null);
+    }
   };
   const saveOrder = async (order, payload) => {
     try {
@@ -106,7 +124,7 @@ export default function Admin() {
   };
   return <div className="admin-shell">
     <aside className="admin-side"><div><b>HANE</b><small>OPERATIONS</small></div><button onClick={() => setTab('dashboard')} className={tab === 'dashboard' ? 'active' : ''}><LayoutDashboard/> Dashboard</button>{tabs.filter(key => !pharmacist || ['orders', 'prescriptions'].includes(key)).map(key => { const Icon = configs[key]?.icon || ShieldCheck; return <button key={key} onClick={() => setTab(key)} className={tab === key ? 'active' : ''}><Icon/>{configs[key]?.label || 'Rx approval'}</button>; })}</aside>
-    <main className="admin-main"><header><div><span className="eyebrow">HANE PHARMACY ADMIN</span><h1>{tab === 'dashboard' ? 'Operations overview' : tab === 'prescriptions' ? 'Pharmacist prescription queue' : config.label}</h1></div><div><button className="outline-btn" onClick={load}><RefreshCw/> Refresh</button>{!pharmacist && config?.sample && Object.keys(config.sample).length > 0 && <button className="primary-btn" onClick={() => openEditor(null)}><Plus/> Create</button>}</div></header>{tab === 'dashboard' ? <Dashboard data={dashboard}/> : tab === 'prescriptions' ? <PrescriptionQueue rows={prescriptions} review={review}/> : <Manager config={config} rows={rows} edit={openEditor} remove={remove} pharmacist={pharmacist} approveOrder={approveOrder} saveOrder={saveOrder}/>}</main>
+    <main className="admin-main"><header><div><span className="eyebrow">HANE PHARMACY ADMIN</span><h1>{tab === 'dashboard' ? 'Operations overview' : tab === 'prescriptions' ? 'Pharmacist prescription queue' : config.label}</h1></div><div><button className="outline-btn" onClick={load}><RefreshCw/> Refresh</button>{!pharmacist && config?.sample && Object.keys(config.sample).length > 0 && <button className="primary-btn" onClick={() => openEditor(null)}><Plus/> Create</button>}</div></header>{tab === 'dashboard' ? <Dashboard data={dashboard}/> : tab === 'prescriptions' ? <PrescriptionQueue rows={prescriptions} review={review} orders={rxOrders} release={approveOrder} approvingOrder={approvingOrder}/> : <Manager config={config} rows={rows} edit={openEditor} remove={remove} pharmacist={pharmacist} approveOrder={approveOrder} saveOrder={saveOrder}/>}</main>
     {raw && (
       <div className="editor-overlay">
         <section>
@@ -199,7 +217,7 @@ function Manager({ config, rows, edit, remove, pharmacist, approveOrder, saveOrd
                 field === 'is_demo' ? (row[field] ? 'Demo only' : 'No') :
                   typeof row[field] === 'object' ? JSON.stringify(row[field]) : String(row[field] ?? '—')}
           </td>)}
-          <td>{!pharmacist && !config.readOnly && config.label !== 'Payments' && <><button onClick={() => edit(row)} aria-label="Edit"><Edit3 size={16}/></button><button className="danger" onClick={() => remove(row)} aria-label="Delete"><Trash2 size={16}/></button></>}{isOrders && row.status === 'pending_rx' && <button onClick={() => approveOrder(row)}>Approve order Rx</button>}</td>
+          <td>{!pharmacist && !config.readOnly && config.label !== 'Payments' && <><button onClick={() => edit(row)} aria-label="Edit"><Edit3 size={16}/></button><button className="danger" onClick={() => remove(row)} aria-label="Delete"><Trash2 size={16}/></button></>}{isOrders && awaitsReview(row) && row.prescription_status === 'approved' && <button onClick={() => approveOrder(row)}>Release Rx payment</button>}</td>
           {isOrders && <td><OrderLifecycleEditor key={`${row.id}-${row.updated_at}`} order={row} onSave={saveOrder}/></td>}
         </tr>)}</tbody>
       </table>
@@ -236,18 +254,30 @@ function OrderLifecycleEditor({ order, onSave }) {
   </div>;
 }
 
-function PrescriptionQueue({ rows, review }) {
+function PrescriptionQueue({ rows, review, orders, release, approvingOrder }) {
   return <section className="admin-card">
-    <p>Open the image to review it at full size. After approving the prescription, review the linked items under Orders to release payment.</p>
-    <div className="rx-queue">{rows.map(prescription => <article key={prescription.id}>
+    <p>Open the image at full size and compare it with each order’s items before releasing payment.</p>
+    {!rows.length && <p>No prescription uploads yet.</p>}
+    <div className="rx-queue">{rows.map(prescription => {
+      const linkedOrders = orders.filter(order => order.prescription === prescription.id);
+      const reviewable = prescription.status !== 'rejected';
+      return <article key={prescription.id}>
       <PrescriptionPreview id={prescription.id}/>
       <div><b>Prescription #{prescription.id}</b><span className={`status ${prescription.status}`}>{prescription.status}</span>
         <p>{prescription.ocr_text || 'No OCR text extracted.'}</p>
+        {reviewable && linkedOrders.map(order => <div className="rx-linked-order" key={order.id}>
+          <b>{order.order_number}</b>
+          <ul>{order.items.map(item => <li key={item.id}>{item.product_name} × {item.quantity}</li>)}</ul>
+          <button className="primary-btn" type="button" disabled={approvingOrder !== null} onClick={() => release(order, true)}>
+            {approvingOrder === order.id ? 'Releasing payment…' : 'Approve this order and release payment'}
+          </button>
+        </div>)}
       </div>
       {['pending', 'processing'].includes(prescription.status) && <div>
-        <button className="primary-btn" onClick={() => review(prescription, 'approved')}>Approve</button>
+        {!linkedOrders.length && <button className="primary-btn" onClick={() => review(prescription, 'approved')}>Approve image only</button>}
         <button className="outline-btn" onClick={() => review(prescription, 'rejected')}>Reject</button>
       </div>}
-    </article>)}</div>
+    </article>;
+    })}</div>
   </section>;
 }

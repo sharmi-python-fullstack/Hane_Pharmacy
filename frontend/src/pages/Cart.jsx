@@ -5,6 +5,7 @@ import toast from 'react-hot-toast';
 import api, { endpointError } from '../services/api';
 import { imageFor } from '../components/ProductCard';
 import { notifyCartCountChange } from '../services/storeState';
+import PageState from '../components/PageState';
 
 const withCartItems = (cart, items) => {
   const updatedItems = items.map(item => ({
@@ -21,16 +22,18 @@ const withCartItems = (cart, items) => {
 export default function Cart() {
   const [cart, setCart] = useState();
   const [safety, setSafety] = useState();
+  const [loadError, setLoadError] = useState('');
   const nav = useNavigate();
 
   const load = async () => {
     try {
-      const { data } = await api.get('/cart/');
+      const { data } = await api.get('/cart/', { timeout: 55000 });
+      setLoadError('');
       setCart(data.cart);
       setSafety(data.safety);
     } catch (error) {
       if (error.response?.status === 401) nav('/auth', { state: { from: '/cart' } });
-      else toast.error(endpointError(error));
+      else setLoadError(endpointError(error));
     }
   };
 
@@ -68,7 +71,7 @@ export default function Cart() {
     }
   };
 
-  if (!cart) return <div className="wrap page"><div className="loading-product"/></div>;
+  if (!cart) return <PageState title={loadError ? 'Cart unavailable' : 'Loading your cart'} error={loadError} retry={load}/>;
   const rx = cart.items.some(item => item.product.product_type === 'rx');
 
   return (

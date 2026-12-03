@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Upload } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api, { endpointError } from '../services/api';
@@ -7,11 +8,18 @@ const MAX_FILE_SIZE = 10 * 1024 * 1024;
 const ACCEPTED_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const ACCEPTED_EXTENSION = /\.(jpe?g|png|webp)$/i;
 
-export default function PrescriptionUploadForm({ onUploaded }) {
+/**
+ * Props:
+ *   onUploaded(prescription)  — called after a successful upload
+ *   redirectToCheckout        — when true, the submit button reads "Upload & go to checkout"
+ *                               and navigates to /checkout after upload
+ */
+export default function PrescriptionUploadForm({ onUploaded, redirectToCheckout = false }) {
   const [file, setFile] = useState(null);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState('');
   const fileInput = useRef(null);
+  const nav = useNavigate();
 
   const chooseFile = event => {
     const selected = event.target.files?.[0];
@@ -53,6 +61,9 @@ export default function PrescriptionUploadForm({ onUploaded }) {
       if (fileInput.current) fileInput.current.value = '';
       await onUploaded?.(data);
       toast.success('Prescription uploaded for pharmacist review.');
+      if (redirectToCheckout) {
+        nav('/checkout');
+      }
     } catch (error) {
       const message = error?.code === 'ECONNABORTED'
         ? 'Upload timed out. Check your prescription list before trying again.'
@@ -80,7 +91,11 @@ export default function PrescriptionUploadForm({ onUploaded }) {
         onChange={chooseFile}
       />
       <button className="primary-btn" type="button" disabled={!file || uploading} onClick={upload}>
-        {uploading ? 'Uploading…' : 'Upload'}
+        {uploading
+          ? 'Uploading…'
+          : redirectToCheckout
+            ? 'Upload & go to checkout'
+            : 'Upload'}
       </button>
       {uploadError && <p role="alert" style={{ flexBasis: '100%', color: '#b91c1c', margin: 0 }}>{uploadError}</p>}
     </div>

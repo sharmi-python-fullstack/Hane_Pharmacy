@@ -5,6 +5,7 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from django.core import mail
 from django.core.management import call_command
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import SimpleTestCase, TestCase, override_settings
@@ -436,6 +437,48 @@ class CheckoutSafetyTests(TestCase):
             self.assertEqual(self.client.post(verify_url, callback, format="json").status_code, 200)
         self.assertEqual(len(callbacks), 1)
         self.assertEqual(PaymentTransaction.objects.get(order_id=order_id).status, PaymentTransaction.Status.SUCCESS)
+
+    def test_review_queue_can_approve_image_and_release_exact_order(self):
+        prescription = Prescription.objects.create(user=self.user, image="prescriptions/fixture.jpg")
+        payload = {"shipping_address": self.address, "prescription_id": prescription.pk}
+        with self.captureOnCommitCallbacks(execute=True):
+            result = self.client.post("/api/orders/", payload, format="json")
+        self.assertEqual(result.status_code, 201)
+        self.assertIn("confirmed", mail.outbox[-1].subject.lower())
+        order_id = result.data["id"]
+        url = f"/api/orders/{order_id}/approve_prescription/"
+        self.assertEqual(self.client.post(url, {"approve_image": True}, format="json").status_code, 403)
+
+        self.client.force_authenticate(self.admin)
+        queue = self.client.get("/api/orders/?awaiting_rx=true")
+        self.assertEqual([order["id"] for order in queue.data["results"]], [order_id])
+        with self.captureOnCommitCallbacks(execute=True):
+            approved = self.client.post(url, {"approve_image": True}, format="json")
+        self.assertEqual(approved.status_code, 200, approved.data)
+        self.assertEqual(approved.data["status"], Order.Status.PLACED)
+        self.assertIsNotNone(approved.data["pharmacist_approved_at"])
+        prescription.refresh_from_db()
+        self.assertEqual(prescription.status, Prescription.Status.APPROVED)
+        self.assertEqual(prescription.reviewed_by, self.admin)
+        self.assertIn("payment ready", mail.outbox[-1].subject.lower())
+        self.assertEqual(mail.outbox[-1].to, [self.user.email])
+
+        order = Order.objects.get(pk=order_id)
+        with self.captureOnCommitCallbacks(execute=True):
+            PaymentTransaction.objects.create(order=order, amount=order.total_amount, status=PaymentTransaction.Status.SUCCESS)
+        self.assertIn("payment received", mail.outbox[-1].subject.lower())
+
+        for delivery_status in (Order.Status.PROCESSING, Order.Status.SHIPPED, Order.Status.DELAYED, Order.Status.OUT_FOR_DELIVERY, Order.Status.DELIVERED):
+            with self.subTest(delivery_status=delivery_status):
+                count = len(mail.outbox)
+                update = {"status": delivery_status, "tracking_url": "https://courier.example/fixture"}
+                with self.captureOnCommitCallbacks(execute=True):
+                    response = self.client.patch(f"/api/orders/{order_id}/", update, format="json")
+                    self.client.patch(f"/api/orders/{order_id}/", update, format="json")
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(len(mail.outbox), count + 1)
+                self.assertIn(delivery_status.label, mail.outbox[-1].subject)
+                self.assertIn(order.order_number, mail.outbox[-1].body)
 
     @patch("core.views.send_order_confirmation_email")
     def test_each_rx_order_needs_specific_approval_and_cannot_be_bypassed(self, send_email):
