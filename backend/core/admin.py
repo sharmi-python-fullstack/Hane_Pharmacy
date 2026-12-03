@@ -339,6 +339,36 @@ class PrescriptionAdmin(admin.ModelAdmin):
                     obj.reviewed_at = timezone.now()
         
         super().save_model(request, obj, form, change)
+        
+        # If approved, also release any linked pending orders for payment
+        if obj.status == Prescription.Status.APPROVED:
+            from django.db import transaction as db_transaction
+            linked_orders = Order.objects.filter(
+                prescription=obj,
+                rx_approval_required=True,
+                pharmacist_approved_at__isnull=True
+            ).exclude(status__in=[Order.Status.CANCELLED, Order.Status.DELIVERED])
+            
+            released = 0
+            for order in linked_orders:
+                with db_transaction.atomic():
+                    order.pharmacist_approved_by = request.user
+                    order.pharmacist_approved_at = timezone.now()
+                    order.status = Order.Status.PLACED
+                    order.status_note = "Prescription approved. Order released for payment."
+                    order.save(update_fields=[
+                        "pharmacist_approved_by", "pharmacist_approved_at",
+                        "status", "status_note", "updated_at"
+                    ])
+                    released += 1
+                    try:
+                        from .email_service import send_order_payment_ready_email
+                        send_order_payment_ready_email(order)
+                    except Exception:
+                        pass
+            
+            if released:
+                self.message_user(request, f"✅ {released} linked order(s) released for payment.")
 
 
 # ---------------------------------------------------------------------------
