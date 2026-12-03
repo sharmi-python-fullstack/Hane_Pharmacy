@@ -1,0 +1,245 @@
+.hane-support {
+  position: fixed;
+  z-index: 60;
+  right: max(18px, env(safe-area-inset-right));
+  bottom: max(18px, env(safe-area-inset-bottom));
+  display: grid;
+  justify-items: end;
+  gap: 14px;
+}
+
+.hane-support-launchers {
+  display: flex;
+  align-items: center;
+  justify-content: end;
+  gap: 12px;
+}
+
+.hane-support-launcher {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 60px;
+  gap: 10px;
+  padding: 0 20px;
+  border-radius: 30px;
+  color: #fff;
+  background: #086a61;
+  box-shadow: 0 8px 25px #073d3236, 0 4px 12px #086a6133;
+  font-size: 15px;
+  font-weight: 800;
+  line-height: 1.25;
+  cursor: pointer;
+  transition: all 0.3s cubic-bezier(0.68, -0.55, 0.265, 1.55);
+}
+
+.hane-support-launcher.whatsapp { background: #25d366; }
+.hane-support-launcher.chat { background: #086a61; }
+.hane-support-launcher:hover { 
+  filter: brightness(.93); 
+  transform: scale(1.05);
+  box-shadow: 0 10px 30px #073d3250, 0 6px 15px #086a6150;
+}
+.hane-support :focus-visible { outline: 3px solid #61b7af; outline-offset: 3px; }
+
+/* Bigger Chatbot Panel */
+.hane-support-panel {
+  display: flex;
+  flex-direction: column;
+  width: min(500px, calc(100vw - 36px));
+  height: min(650px, calc(100dvh - 105px));
+  overflow: hidden;
+  background: #fff;
+  color: #113833;
+  box-shadow: 0 20px 70px #11383350, 0 10px 30px #11383330;
+  border: 2px solid #c5e3db;
+  border-radius: 24px;
+}
+
+.hane-support-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: #086a61;
+  color: #fff;
+  padding: 12px 16px;
+}
+
+.hane-support-header div {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.hane-support-header h2 { margin: 0; font-size: 19px; line-height: 1.25; }
+.hane-support-header .hane-chat-icon { color: #fff; }
+
+.hane-chat-modes, .hane-chat-topics {
+  display: flex;
+  gap: 7px;
+  padding: 9px 11px;
+  flex-shrink: 0;
+}
+
+.hane-chat-modes {
+  border-bottom: 1px solid #e0ede9;
+  background: #fff;
+}
+
+.hane-chat-modes button, .hane-chat-topics button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border-radius: 10px;
+  padding: 8px 10px;
+  min-height: 38px;
+  color: #255a51;
+  font-weight: 700;
+  font-size: 13px;
+}
+
+.hane-chat-modes button { flex: 1; }
+.hane-chat-modes button[aria-pressed='true'], .hane-chat-modes button:hover, .hane-chat-topics button:hover { background: #daf3eb; color: #084f47; }
+.hane-chat-topics { overflow: auto; white-space: nowrap; padding-block: 7px; }
+.hane-chat-topics button { background: #eef8f5; }
+
+.hane-chat-body {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 12px;
+  background: #f5faf8;
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.hane-chat-body p { margin: 0; }
+.hane-chat-message {
+  width: fit-content;
+  max-width: 90%;
+  padding: 9px 12px;
+  border-radius: 12px 12px 12px 3px;
+  margin-bottom: 10px;
+  background: #e2f2ec;
+  overflow-wrap: anywhere;
+}
+
+.hane-chat-message.user {
+  margin-left: auto;
+  border-radius: 12px 12px 3px 12px;
+  background: #deebff;
+}
+
+.hane-chat-message a { display: inline-block; margin-top: 6px; }
+.hane-chat-status, .hane-chat-disclaimer { color: #42675d; }
+.hane-chat-disclaimer { display: block; font-size: 11px; padding: 0 12px 10px; }
+
+.hane-chat-form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 11px;
+  border-top: 1px solid #e0ede9;
+}
+
+.hane-chat-form input {
+  flex: 1;
+  min-width: 0;
+  min-height: 42px;
+  padding: 8px 11px;
+  font: inherit;
+  font-size: 14px;
+  border: 1px solid #c1ddd2;
+  border-radius: 12px;
+}
+
+.hane-chat-form button, .hane-chat-icon, .hane-chat-control {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+}
+
+.hane-chat-form button, .hane-chat-control {
+  min-height: 38px;
+  padding: 6px 12px;
+  border-radius: 10px;
+  color: #fff;
+  background: #086a61;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.hane-chat-icon { width: 40px; min-height: 40px; border-radius: 8px; color: #086a61; }
+.hane-chat-icon:hover { background: #0b6c6019; }
+.hane-support-panel button:disabled { opacity: .5; cursor: default; }
+
+.hane-chat-catalog { display: flex; flex-direction: column; gap: 8px; }
+.hane-chat-search { border-top: 0; }
+
+.hane-chat-item {
+  display: grid;
+  grid-template-columns: 46px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 8px;
+  min-height: 62px;
+  background: #fff;
+  border: 1px solid #e0ede9;
+  border-radius: 11px;
+}
+
+.hane-chat-item img { width: 46px; height: 46px; object-fit: contain; border-radius: 6px; }
+.hane-chat-item b { font-size: 13px; overflow-wrap: anywhere; }
+.hane-chat-item > div:nth-child(2) span { display: block; font-size: 12px; color: #42675d; }
+.hane-chat-unavailable { color: #5b6c65; }
+.hane-chat-cart-item { grid-template-columns: 46px minmax(0, 1fr); }
+.hane-chat-quantity { grid-column: 2; display: flex; align-items: center; }
+.hane-chat-quantity span { padding: 4px 7px; font-weight: 700; }
+.hane-chat-pagination { display: flex; align-items: center; justify-content: center; gap: 10px; }
+
+.hane-chat-link {
+  color: #075e54;
+  text-decoration: underline;
+  font-weight: 700;
+  font-size: 13px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.hane-chat-total, .hane-chat-notice {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  font-size: 13px;
+  border-top: 1px solid #e0ede9;
+}
+
+.hane-chat-notice { background: #e4f7ee; }
+.hane-chat-notice[role='alert'] { background: #ffebeb; color: #8f2424; }
+
+@media (max-width: 480px) {
+  .hane-support {
+    right: max(10px, env(safe-area-inset-right));
+    bottom: max(10px, env(safe-area-inset-bottom));
+    gap: 10px;
+  }
+
+  .hane-support-panel {
+    width: calc(100vw - 20px);
+    height: min(600px, calc(100dvh - 78px));
+    border-radius: 20px;
+  }
+
+  .hane-support-launcher { 
+    min-height: 54px; 
+    padding-inline: 14px;
+    font-size: 14px;
+  }
+}
