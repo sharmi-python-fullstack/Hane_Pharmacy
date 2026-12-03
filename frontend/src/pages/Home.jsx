@@ -17,17 +17,17 @@ const FALLBACK_BANNERS = [
     subtitle: 'Prescription medicines, wellness essentials and pharmacist support — all in one trusted pharmacy.',
     cta_label: 'Shop medicines',
     cta_url: '/shop',
-    image_url: 'https://images.unsplash.com/photo-1584308666744-24d5c474f2ae?auto=format&fit=crop&w=1600&q=85',
+    image_url: 'https://images.unsplash.com/photo-1626716493137-b67fe9501e76?auto=format&fit=crop&w=1600&q=85',
     background_color: '#ECFDF5',
   },
   {
     id: 'fb2',
-    title: 'Wellness made simple',
-    subtitle: 'Explore curated wellness products, vitamins, and everyday care essentials.',
+    title: 'Vitamins & Wellness essentials',
+    subtitle: 'Explore curated wellness products, vitamins, supplements and everyday care essentials.',
     cta_label: 'Explore wellness',
     cta_url: '/shop?type=wellness',
-    image_url: 'https://images.unsplash.com/photo-1512069772995-ec65ed45afd6?auto=format&fit=crop&w=1600&q=85',
-    background_color: '#F3E8FF',
+    image_url: 'https://images.unsplash.com/photo-1517093728277-66b6f944a1c0?auto=format&fit=crop&w=1600&q=85',
+    background_color: '#F0FDF4',
   },
   {
     id: 'fb3',
@@ -37,6 +37,15 @@ const FALLBACK_BANNERS = [
     cta_url: '/account?tab=prescriptions',
     image_url: 'https://images.unsplash.com/photo-1576091160550-2173dba999ef?auto=format&fit=crop&w=1600&q=85',
     background_color: '#EFF6FF',
+  },
+  {
+    id: 'fb4',
+    title: 'Fast relief, trusted brands',
+    subtitle: 'OTC medicines for pain, fever, allergies and more. No prescription needed.',
+    cta_label: 'Shop OTC',
+    cta_url: '/shop?type=otc',
+    image_url: 'https://images.unsplash.com/photo-1584308666744-24d5c474f2ae?auto=format&fit=crop&w=1600&q=85',
+    background_color: '#FFF7ED',
   },
 ];
 
