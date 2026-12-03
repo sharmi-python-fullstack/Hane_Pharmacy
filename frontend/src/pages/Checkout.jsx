@@ -5,8 +5,42 @@ import toast from 'react-hot-toast';
 import api, { endpointError } from '../services/api';
 import { notifyCartCountChange } from '../services/storeState';
 import PrescriptionUploadForm from '../components/PrescriptionUploadForm';
+import PageState from '../components/PageState';
+import usePageData from '../services/usePageData';
 
 const emptyAddress = { full_name: '', phone: '', line1: '', line2: '', city: '', state: '', postal_code: '', country: 'India' };
+
+function checkoutState(order) {
+  const paid = Boolean(order.payments?.some(payment => payment.status === 'success'));
+  const closed = ['cancelled', 'delivered'].includes(order.status);
+  return {
+    ...order,
+    pending: !paid && !closed && (order.status === 'pending_rx' || (order.rx_approval_required && !order.pharmacist_approved_at)),
+    paid,
+    rejected: order.status === 'cancelled' && order.status_note?.startsWith('Prescription rejected:'),
+  };
+}
+
+let checkoutScript;
+function loadRazorpay() {
+  if (window.Razorpay) return Promise.resolve();
+  if (checkoutScript) return checkoutScript;
+  checkoutScript = new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    const fail = () => {
+      clearTimeout(timer);
+      script.remove();
+      checkoutScript = undefined;
+      reject(new Error('Razorpay Checkout could not load. Check your connection and try again.'));
+    };
+    const timer = window.setTimeout(fail, 12000);
+    script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+    script.onload = () => { clearTimeout(timer); if (window.Razorpay) resolve(); else fail(); };
+    script.onerror = fail;
+    document.head.appendChild(script);
+  });
+  return checkoutScript;
+}
 
 export default function Checkout() {
   const [cart, setCart] = useState();
@@ -20,60 +54,46 @@ export default function Checkout() {
   const [paymentStarting, setPaymentStarting] = useState(false);
   const [paymentReceipt, setPaymentReceipt] = useState(null);
   const [finished, setFinished] = useState();
-  const [paymentConfig, setPaymentConfig] = useState(null);
+  const paymentConfig = usePageData('/config/');
   const [resumeError, setResumeError] = useState('');
+  const [cartError, setCartError] = useState('');
+  const [retryCart, setRetryCart] = useState(0);
+  const [paymentError, setPaymentError] = useState('');
   const nav = useNavigate();
   const resumeId = searchParams.get('order');
-
-  useEffect(() => {
-    let active = true;
-    api.get('/config/').then(({ data }) => { if (active) setPaymentConfig(data); })
-      .catch(() => { if (active) setPaymentConfig({ payment_enabled: false }); });
-    return () => { active = false; };
-  }, []);
 
   useEffect(() => {
     if (!resumeId || String(finished?.id) === resumeId) return undefined;
     const controller = new AbortController();
     setResumeError('');
     api.get(`/orders/${encodeURIComponent(resumeId)}/`, { signal: controller.signal })
-      .then(({ data: order }) => setFinished({
-        ...order,
-        pending: order.status === 'pending_rx',
-        paid: order.payments?.some(payment => payment.status === 'success'),
-        rejected: order.status_note?.startsWith('Prescription rejected:'),
-      }))
+      .then(({ data: order }) => setFinished(checkoutState(order)))
       .catch(error => { if (!controller.signal.aborted) setResumeError(endpointError(error)); });
     return () => controller.abort();
   }, [resumeId, finished?.id]);
 
   useEffect(() => {
-    let active = true;
-    Promise.all([api.get('/cart/'), api.get('/addresses/'), api.get('/prescriptions/')])
+    if (resumeId) return undefined;
+    const controller = new AbortController();
+    const options = { signal: controller.signal, timeout: 55000 };
+    setCartError('');
+    Promise.all([api.get('/cart/', options), api.get('/addresses/', options), api.get('/prescriptions/', options)])
       .then(([cartResponse, addressResponse, prescriptionResponse]) => {
-        if (!active) return;
+        if (controller.signal.aborted) return;
         setCart(cartResponse.data.cart);
         setAddresses(addressResponse.data.results || addressResponse.data);
         setPrescriptions(prescriptionResponse.data.results || prescriptionResponse.data);
       })
       .catch(error => {
         if (error.response?.status === 401) nav('/auth', { state: { from: '/checkout' } });
-        else toast.error(endpointError(error));
+        else if (!controller.signal.aborted) setCartError(endpointError(error));
       });
-    return () => { active = false; };
-  }, [nav]);
-
-  const loadRazorpay = () => new Promise(resolve => {
-    if (window.Razorpay) return resolve(true);
-    const script = document.createElement('script');
-    script.src = 'https://checkout.razorpay.com/v1/checkout.js';
-    script.onload = () => resolve(Boolean(window.Razorpay));
-    script.onerror = () => resolve(false);
-    document.body.appendChild(script);
-  });
+    return () => controller.abort();
+  }, [nav, resumeId, retryCart]);
 
   const confirmPayment = async (order, receipt) => {
     setPaymentStarting(true);
+    setPaymentError('');
     try {
       const { data } = await api.post('/payments/verify/', receipt);
       setPaymentReceipt(null);
@@ -81,7 +101,7 @@ export default function Checkout() {
       toast.success('Payment verified successfully');
     } catch (error) {
       setFinished({ ...order, paid: false, paymentPending: true });
-      toast.error(endpointError(error));
+      setPaymentError(endpointError(error));
     } finally {
       setPaymentStarting(false);
     }
@@ -89,36 +109,40 @@ export default function Checkout() {
 
   const pay = async order => {
     setPaymentStarting(true);
+    setPaymentError('');
     try {
-      const { data } = await api.post('/payments/create-order/', { order_number: order.order_number });
-      if (!await loadRazorpay()) throw new Error('Razorpay checkout could not load. Check your connection and retry.');
+      await loadRazorpay();
+      const { data } = await api.post('/payments/create-order/', { order_number: order.order_number }, { timeout: 40000 });
+      let receivedReceipt = false;
 
       const checkout = new window.Razorpay({
         key: data.key,
         amount: data.amount,
         currency: data.currency,
-        name: data.name,
-        description: data.description,
+        name: data.name || 'Hane Pharmacy',
+        description: data.description || `Order ${order.order_number}`,
         order_id: data.razorpay_order_id,
         theme: { color: '#0F766E' },
         handler: response => {
+          receivedReceipt = true;
           setPaymentReceipt(response);
           confirmPayment(order, response);
         },
         modal: {
           ondismiss: () => {
+            if (receivedReceipt) return;
             toast('Payment was cancelled. You can retry from this page.');
             setFinished({ ...order, paid: false, paymentPending: true });
           },
         },
       });
       checkout.on('payment.failed', response => {
-        toast.error(response.error?.description || 'Payment failed. You can retry from this page.');
+        setPaymentError(response.error?.description || 'Payment failed. You can retry from this page.');
         setFinished({ ...order, paid: false, paymentPending: true });
       });
       checkout.open();
     } catch (error) {
-      toast.error(error.response ? endpointError(error) : error.message);
+      setPaymentError(error.response || error.code ? endpointError(error) : error.message);
       setFinished({ ...order, paid: false, paymentPending: true });
     } finally {
       setPaymentStarting(false);
@@ -137,21 +161,19 @@ export default function Checkout() {
       try {
         const { data: order } = await api.get(`/orders/${finished.id}/`);
         if (!active) return;
-        if (order.status === 'placed' && order.pharmacist_approved_at) {
-          setFinished({ ...order, pending: false, paymentPending: true });
+        const updated = checkoutState(order);
+        setFinished(updated);
+        if (!updated.pending && !updated.paid && order.status === 'placed' && order.pharmacist_approved_at) {
           toast.success('Prescription approved. Opening secure payment…');
+          setPaymentStarting(false);
           await payRef.current(order);
           return;
         }
-        if (order.status === 'cancelled' && order.status_note?.startsWith('Prescription rejected:')) {
-          setFinished({ ...order, pending: false, rejected: true });
+        if (updated.rejected) {
           toast.error('The pharmacist could not approve this prescription. Check your email for next steps.');
           return;
         }
-        if (order.status !== 'pending_rx') {
-          setFinished({ ...order, pending: false, paid: order.payments?.some(payment => payment.status === 'success') });
-          return;
-        }
+        if (!updated.pending) return;
       } catch (error) {
         if (!active) return;
         if (!errorNotified) {
@@ -166,14 +188,13 @@ export default function Checkout() {
       active = false;
       window.clearTimeout(timeoutId);
     };
-  }, [finished?.id, finished?.pending]);
+  }, [finished?.id, finished?.pending, payRef]);
 
   const submit = async event => {
     event.preventDefault();
     if (!cart?.items.length) return;
     setPlacing(true);
     try {
-      const requiresPrescription = cart.items.some(item => item.product.product_type === 'rx');
       const { data: order } = await api.post('/orders/', {
         shipping_address: address,
         coupon_code: coupon,
@@ -181,12 +202,13 @@ export default function Checkout() {
       });
       window.sessionStorage.removeItem('hane:checkout-coupon');
       notifyCartCountChange(-cart.items.reduce((count, item) => count + item.quantity, 0));
-      if (requiresPrescription && order.status === 'pending_rx') {
-        setFinished({ ...order, pending: true });
-        nav(`/checkout?order=${order.id}`, { replace: true });
+      const result = checkoutState(order);
+      setFinished(result);
+      nav(`/checkout?order=${order.id}`, { replace: true });
+      if (result.pending) {
         toast('Your order is awaiting pharmacist approval.');
       } else {
-        await pay(order);
+        await pay(result);
       }
     } catch (error) {
       toast.error(endpointError(error));
@@ -199,15 +221,22 @@ export default function Checkout() {
     const waitingForPrescription = Boolean(finished.pending);
     const prescriptionRejected = Boolean(finished.rejected);
     const cancelled = finished.status === 'cancelled';
-    const paymentPending = !waitingForPrescription && !cancelled && !finished.paid;
+    const paymentPending = !waitingForPrescription && !cancelled && finished.status !== 'delivered' && !finished.paid;
     return (
       <div className="wrap page confirmation">
         <CheckCircle2/>
         <h1>{waitingForPrescription ? 'Prescription review started' : prescriptionRejected ? 'Prescription not approved' : cancelled ? 'Order cancelled' : finished.paid ? 'Payment successful' : 'Complete your payment'}</h1>
+        <ol className="checkout-progress" aria-label="Checkout progress">
+          <li aria-current={waitingForPrescription ? 'step' : undefined}>Review</li>
+          <li aria-current={paymentPending ? 'step' : undefined}>Payment</li>
+          <li aria-current={finished.paid ? 'step' : undefined}>Confirmed</li>
+        </ol>
         <p>
           Order <b>{finished.order_number}</b> has been created.{' '}
           {waitingForPrescription
-            ? 'This page will check for the pharmacist’s decision. We will also email you with the result.'
+            ? finished.prescription_status === 'approved'
+              ? 'The image is approved. A pharmacist still needs to release payment for the items on this order.'
+              : 'This page checks automatically for the pharmacist’s decision.'
             : prescriptionRejected
               ? 'The pending order was cancelled and its reserved stock released. Upload a clearer current prescription and place a new order.'
             : cancelled ? 'Open tracking for the latest order details.' : finished.paid
@@ -221,8 +250,9 @@ export default function Checkout() {
           <b>₹{Number(finished.total_amount).toFixed(2)}</b>
         </div>
         {prescriptionRejected && <Link className="primary-btn" to="/account?tab=prescriptions">Upload another prescription</Link>}
+        {paymentError && <p role="alert">{paymentError}</p>}
         {paymentPending && (
-          <button className="primary-btn" disabled={paymentStarting || !paymentConfig?.payment_enabled} onClick={() => paymentReceipt ? confirmPayment(finished, paymentReceipt) : pay(finished)}>
+          <button className="primary-btn" disabled={paymentStarting} onClick={() => paymentReceipt ? confirmPayment(finished, paymentReceipt) : pay(finished)}>
             {paymentStarting ? 'Working…' : paymentReceipt ? 'Check payment again' : 'Pay with Razorpay'}
           </button>
         )}
@@ -233,7 +263,7 @@ export default function Checkout() {
   }
 
   if (resumeError) return <div className="wrap page empty"><h1>Could not open this order</h1><p>{resumeError}</p><Link to="/account?tab=orders">View your orders</Link></div>;
-  if (resumeId || !cart) return <div className="wrap page"><div className="loading-product"/></div>;
+  if (resumeId || !cart) return <PageState title={cartError ? 'Checkout unavailable' : 'Loading checkout'} error={cartError} retry={() => setRetryCart(value => value + 1)}/>;
   if (!cart.items.length) {
     return <div className="wrap page empty"><h1>Your cart is empty</h1><Link className="primary-btn" to="/shop">Shop products</Link></div>;
   }
@@ -294,11 +324,12 @@ export default function Checkout() {
           )}
           <section className="checkout-card">
             <h2><CreditCard/> Payment</h2>
-            <p>{paymentConfig?.payment_test_mode ? 'Razorpay Test Mode is enabled. Test payments do not charge real money.' : 'Secure payment opens in Razorpay Checkout.'}</p>
-            {paymentConfig?.payment_enabled === false && <p role="alert">Payments are unavailable. Contact the store team to enable Razorpay.</p>}
+            <p>{paymentConfig.data?.payment_test_mode ? 'Razorpay Test Mode is enabled. Test payments do not charge real money.' : 'Secure payment opens in Razorpay Checkout.'}</p>
+            {paymentConfig.data?.payment_enabled === false && <p role="alert">Payments are unavailable. Contact the store team to enable Razorpay.</p>}
+            {paymentConfig.error && <button type="button" className="text-link" onClick={paymentConfig.retry}>Recheck Razorpay availability</button>}
             <div className="secure-line"><LockKeyhole/> Your payment details are handled by Razorpay.</div>
           </section>
-          <button className="primary-btn wide" disabled={placing || paymentStarting || !paymentConfig?.payment_enabled}>
+          <button className="primary-btn wide" disabled={placing || paymentStarting || (!hasPrescriptionItem && paymentConfig.data?.payment_enabled === false)}>
             {placing ? 'Creating secure order…' : hasPrescriptionItem ? 'Submit for pharmacist review' : 'Place order & pay securely'}
           </button>
         </form>
