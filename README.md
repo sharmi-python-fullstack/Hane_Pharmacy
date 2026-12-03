@@ -1,145 +1,343 @@
-# Hane Pharmacy
+# 🏥 Hane Pharmacy - Full-Stack E-Commerce Platform
 
-Hane Pharmacy is a full-stack online pharmacy and wellness e-commerce project. It uses React + Vite for the responsive storefront and operations dashboard, Django REST Framework for APIs, and PostgreSQL in deployment.
+> A modern, feature-rich pharmaceutical e-commerce platform with prescription management, AI-powered features, and integrated payment processing.
 
-## Delivered functionality
+[![Python](https://img.shields.io/badge/Python-3.12-blue.svg)](https://www.python.org/)
+[![Django](https://img.shields.io/badge/Django-5.1-green.svg)](https://www.djangoproject.com/)
+[![React](https://img.shields.io/badge/React-18.3-blue.svg)](https://reactjs.org/)
+[![Vite](https://img.shields.io/badge/Vite-5.4-purple.svg)](https://vitejs.dev/)
 
-- Premium responsive pastel medical UI: dynamic home banner, category/brand/product carousels, offers, search/filter/sort, hoverable cards, responsive navigation, logo, chatbot, and an Apollo-inspired multi-column footer.
-- 12 required storefront pages: Home, Shop, product detail, categories, Cart, Checkout, Auth, Account, Tracking, Contact, About/FAQ, Privacy, Terms, plus newsletter unsubscribe.
-- Database-backed CMS: the global storefront-copy record, hero banners, medical brands and logos, categories, products/images/prices/stock/salts, coupons, FAQ/About/Contact/legal content, footer text and social links. These can be changed from the React admin JSON editor or Django admin.
-- Fully modelled cart/order/payment flow; tax/shipping/coupon calculation; Razorpay order creation and signature verification; payment records; stock decrement.
-- Saved products are available from the header heart and persist in the current browser; cart counts update immediately, and route changes return the view to the page top.
-- Email OTP registration and password reset; Brevo HTTP API or SMTP HTML delivery for welcome, order/payment confirmation, processing/shipping/delivery/cancellation/delay updates, newsletter subscription/unsubscribe confirmations, and abandoned carts.
-- Prescription upload/OCR hook, pharmacist approval workflow, duplicate salt/interaction warnings, salt alternative recommendations, symptom search, chat support, demand/refill foundations.
-- Admin dashboard for sales/orders/customers/low stock/forecast; CRUD access to content and catalog; order fulfilment status, tracking number/link, and customer note management; payment/contact/newsletter/customer management; pharmacist prescription review queue.
-- Database-backed FAQ responses in the chatbot, searchable customer conversation history, and editable product gallery image URLs.
+---
 
-## Local quick start
+## ✨ Key Features
 
-### 1. Configure the backend
+🔐 **Secure Authentication** - OTP-based registration, JWT authentication  
+💊 **Prescription Management** - Upload, review, and approve prescriptions  
+🤖 **AI-Powered** - OCR for prescriptions, drug interaction checking, chatbot  
+💳 **Razorpay Integration** - Seamless payment processing with test/live modes  
+📧 **Email Notifications** - Brevo-powered emails for all order states  
+🛒 **Smart Shopping Cart** - Real-time stock validation, abandoned cart recovery  
+👨‍⚕️ **Pharmacist Workflow** - Admin panel for prescription approval and order management  
+📊 **CMS & Analytics** - Content management and dashboard insights  
 
-```powershell
+---
+
+## 🚀 Quick Start
+
+### Prerequisites
+
+- Python 3.10+ (recommended 3.12)
+- Node.js 16+
+- PostgreSQL (optional, uses SQLite by default)
+
+### Backend Setup
+
+```bash
 cd backend
-Copy-Item .env.example .env
-# Edit .env with your values. DATABASE_URL may be omitted for local SQLite.
 python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install -r requirements.txt
+.venv\Scripts\activate  # Windows
+source .venv/bin/activate  # macOS/Linux
+pip install -r requirements.txt
+copy .env.example .env  # Configure your environment
 python manage.py migrate
 python manage.py seed_data
 python manage.py runserver
 ```
 
-If PowerShell blocks activation, run the interpreter explicitly instead:
+**Backend**: http://localhost:8000  
+**Django Admin**: http://localhost:8000/django-admin/
 
-```powershell
-.\.venv\Scripts\python.exe manage.py runserver
-```
+### Frontend Setup
 
-The seed creates **100 India-tagged personal-care listings** from Open Beauty Facts, with bundled product photos and product-source links, plus categories, banners and coupons. The catalog is community-contributed and may be inaccurate; it is not a medicine catalog. Prices, tax and stock are placeholders, stock starts at zero, and demo listings are blocked from checkout until an admin verifies them and clears the `is_demo` flag. The importer keeps existing catalog records and deactivates the old seeded `HANE-001`–`HANE-100` demo items. Product image/data attribution and license links are in `frontend/public/products/OPEN-BEAUTY-FACTS-ATTRIBUTION.txt`; Open Beauty Facts warns that packaging artwork, trademarks and other third-party rights may apply, so review rights for your intended use before publishing or selling. The documented test accounts are created only when `DEBUG=True`; a production run (`DEBUG=False`) does not create accounts with the known demo password.
-
-### Uploaded media and database content
-
-The database stores the content fields and image URLs/file references; image bytes should live in object storage, not inside PostgreSQL. Local development uses Django's local media folder. For persistent Render uploads, create a Cloudinary account and set its `CLOUDINARY_URL` secret on the backend service. New image uploads through Django admin will then use Cloudinary storage. The React admin can manage image URLs for products, product galleries, banners, brands, categories, and CMS records. Existing locally stored files are not copied automatically; upload them again after configuring Cloudinary.
-
-### Run the frontend
-
-Open a second PowerShell terminal from the repository root:
-
-```powershell
+```bash
 cd frontend
-npm ci
+npm install
 npm run dev
 ```
 
-Open the Vite URL shown in the terminal (normally `http://localhost:5173`). Keep the backend running in the first terminal.
+**Frontend**: http://localhost:5173
 
-Test credentials (change or remove before public deployment):
+---
 
-| Role | Email | Password |
-| --- | --- | --- |
-| Admin | `admin@hanepharmacy.test` | `HaneDemo@123` |
-| Pharmacist | `pharmacist@hanepharmacy.test` | `HaneDemo@123` |
-| Customer | `customer@hanepharmacy.test` | `HaneDemo@123` |
+## 🎯 Demo Accounts
 
-For the local admin dashboard, sign in at `http://localhost:5173/auth`, then open `http://localhost:5173/admin`. The Django admin site is at `http://127.0.0.1:8000/django-admin/`. The demo admin credentials above work locally after `python manage.py seed_data` with `DEBUG=True`; they are not production credentials.
+### Customer Account
+```
+Email: sharminelofar786@gmail.com
+Password: Test@123
+```
 
-### 2. Configure Brevo
+### Admin Account
+```
+Email: admin@hanepharmacy.com
+Password: Admin@123
+```
 
-1. In Brevo, verify a sender email address and create an API key.
-2. Set `BREVO_API_KEY` and `DEFAULT_FROM_EMAIL=Hane Pharmacy <your_verified_sender@gmail.com>`. The HTTP API is recommended for Render Free; if this key is set, it takes precedence over SMTP.
-3. If using a host that allows SMTP, leave `BREVO_API_KEY` empty and set the Brevo SMTP login/key in `BREVO_SMTP_LOGIN` and `BREVO_SMTP_KEY`.
-4. Test real delivery:
+Access Django admin at: http://localhost:8000/django-admin/
 
-```powershell
+---
+
+## 📋 Core Workflows
+
+### 1. Prescription Order Flow
+
+```mermaid
+graph LR
+    A[Customer Uploads Rx] --> B[Order Created - PENDING_RX]
+    B --> C[Pharmacist Reviews in Admin]
+    C --> D[Approve Prescription]
+    D --> E[Order Released for Payment]
+    E --> F[Razorpay Opens Automatically]
+    F --> G[Payment Complete]
+    G --> H[Order Fulfilled]
+```
+
+### 2. Order Status Progression
+
+**Placed** → **Processing** → **Shipped** → **Out for Delivery** → **Delivered**
+
+Each status change triggers an email notification to the customer.
+
+---
+
+## 🛠 Technology Stack
+
+### Backend
+- **Django 5.1** - Web framework
+- **Django REST Framework** - API
+- **PostgreSQL/SQLite** - Database
+- **Razorpay** - Payment gateway
+- **Brevo** - Email service
+- **Tesseract** - OCR engine
+- **OpenAI** - AI features
+- **scikit-learn** - Drug interactions
+
+### Frontend
+- **React 18** - UI framework
+- **Vite** - Build tool
+- **React Router** - Navigation
+- **Axios** - HTTP client
+- **Lucide React** - Icons
+
+---
+
+## 📁 Project Structure
+
+```
+final_project1/
+├── backend/              # Django REST API
+│   ├── core/            # Main app (models, views, serializers)
+│   ├── hane_pharmacy/   # Django settings
+│   ├── manage.py
+│   └── requirements.txt
+├── frontend/            # React SPA
+│   ├── src/
+│   │   ├── components/
+│   │   ├── pages/
+│   │   └── services/
+│   ├── package.json
+│   └── vite.config.js
+├── .github/
+│   └── workflows/       # GitHub Actions (cron jobs)
+└── README.md
+```
+
+---
+
+## 🔧 Environment Configuration
+
+### Backend `.env`
+
+```env
+SECRET_KEY=your-secret-key
+DEBUG=True
+ALLOWED_HOSTS=localhost,127.0.0.1
+
+# Database (optional)
+# DATABASE_URL=postgresql://user:password@localhost/hane_pharmacy
+
+# Razorpay
+RAZORPAY_KEY_ID=rzp_test_XXXXXX
+RAZORPAY_KEY_SECRET=XXXXXX
+RAZORPAY_TEST_MODE=True
+
+# Brevo Email
+BREVO_API_KEY=xkeysib-XXXXXX
+BREVO_SENDER_EMAIL=noreply@yourdomain.com
+
+# OpenAI (optional)
+OPENAI_API_KEY=sk-XXXXXX
+```
+
+---
+
+## 🧪 Testing
+
+### Run Backend Tests
+```bash
 cd backend
-.\.venv\Scripts\python.exe manage.py test_brevo_email your-email@example.com
+python manage.py test core
 ```
 
-Schedule this command every 15 minutes using a platform cron service, Celery Beat, APScheduler wrapper, or Windows Task Scheduler:
-
-```powershell
-.\.venv\Scripts\python.exe manage.py send_abandoned_carts
+### Test Email Configuration
+```bash
+python manage.py test_brevo_email your-email@example.com
 ```
 
-### 3. Configure Razorpay
-
-Set `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET` in `backend/.env` locally or the Render backend's environment for a hosted demo. Use the matching Razorpay Test Mode pair and enable automatic capture in the Razorpay dashboard. The backend verifies the signature, order reference, amount, currency, and captured status before marking an order paid.
-
-In **Shop → Prescription (Rx)**, choose **Prescription checkout test item**. The fixture is visible to customers only when Razorpay test credentials are configured, and it must be ordered by itself. Upload a JPG, PNG, or WebP with fictional details in checkout, then submit for review. In the staff panel, approve the image under **Rx approval**, then review and approve its order under **Orders**. The open checkout page picks up approval automatically. Customers returning later can select **Pay now** under **My Account → Orders**. No item is shipped for this fixture.
-
-### 4. Start the React app
-
-```powershell
-cd frontend
-Copy-Item .env.example .env
-npm.cmd install
-npm.cmd run dev
+### Debug Prescription Orders
+```bash
+python manage.py debug_rx_orders
 ```
 
-Open `http://localhost:5173`. The default API is `http://127.0.0.1:8000/api`; update `VITE_API_URL` for deployment.
+---
 
-## PostgreSQL deployment configuration
+## 📚 API Documentation
 
-Set `DATABASE_URL` on the Django host to the connection string for a PostgreSQL database dedicated to Hane:
+### Authentication
+- `POST /api/auth/login/` - Login with email/password
+- `POST /api/auth/send-register-otp/` - Send registration OTP
+- `POST /api/auth/verify-register-otp/` - Verify OTP and register
 
-```text
-DATABASE_URL=postgresql://USER:PASSWORD@HOST:5432/DBNAME
+### Products
+- `GET /api/products/` - List products (with filters)
+- `GET /api/products/{slug}/` - Product details
+- `GET /api/products/{slug}/substitutes/` - Product substitutes
+
+### Cart
+- `GET /api/cart/` - Get cart
+- `POST /api/cart/` - Add item
+- `PATCH /api/cart/items/{id}/` - Update quantity
+- `GET /api/cart/safety/` - Check drug interactions
+
+### Orders
+- `POST /api/orders/` - Create order (checkout)
+- `GET /api/orders/` - List orders
+- `GET /api/orders/{id}/` - Order details
+
+### Prescriptions
+- `POST /api/prescriptions/` - Upload prescription
+- `GET /api/prescriptions/` - List prescriptions
+- `GET /api/prescriptions/{id}/image/` - View prescription image
+
+### Payments
+- `POST /api/payments/create-order/` - Create Razorpay order
+- `POST /api/payments/verify/` - Verify payment
+
+For complete API documentation, see the full documentation file.
+
+---
+
+## 🚀 Deployment
+
+### Production Checklist
+
+1. Set `DEBUG=False`
+2. Change `SECRET_KEY` to a strong random value
+3. Configure production database
+4. Set up static file serving (WhiteNoise/CDN)
+5. Configure HTTPS
+6. Use Razorpay live keys
+7. Run security check: `python manage.py check --deploy`
+
+### Platforms
+
+- **Render** - Recommended for full-stack deployment
+- **Railway** - Alternative with built-in cron jobs
+- **Vercel** - Frontend static hosting
+- **Heroku** - Traditional PaaS
+
+---
+
+## 🐛 Troubleshooting
+
+### Can't login locally?
+Use direct password authentication (not OTP) on the "Sign in" tab.
+
+### Prescription approval doesn't trigger payment?
+Run `python manage.py debug_rx_orders` to check prescription-order linkages.
+
+### CORS errors?
+Add frontend URL to `CORS_ALLOWED_ORIGINS` in backend `.env`.
+
+### Razorpay not working?
+Verify `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET` in `.env`.
+
+For more troubleshooting, see the complete documentation.
+
+---
+
+## 📝 Management Commands
+
+```bash
+# Seed demo data
+python manage.py seed_data
+
+# Seed real pharmaceutical products
+python manage.py seed_pharmacy_products
+
+# Send abandoned cart reminders (cron job)
+python manage.py send_abandoned_carts
+
+# Test email configuration
+python manage.py test_brevo_email your-email@example.com
+
+# Debug prescription-order linkages
+python manage.py debug_rx_orders
+
+# Generate product images (AI)
+python manage.py generate_product_images
 ```
 
-Keep the connection string private; do not commit it or paste it into source files. The Render Blueprint declares `DATABASE_URL` as a manually configured secret and does not create a Render database. After configuring the URL, the backend build runs migrations and seeds personal-care demo listings with bundled image URLs. Verify each product, supplier, packaging-photo rights, price, tax and stock before offering it for sale; update the records in the admin panel and set `is_demo` to false only after review. The seed command skips its predictable test accounts when `DEBUG=False`.
+---
 
-## Deployment outline
+## 🤝 Contributing
 
-1. Push the repository to GitHub (commands below).
-2. Create or sync a Blueprint from the repository's `render.yaml`. It manages the existing `Hane_Pharmacy` backend and `Hane_Pharmacy-1` static site.
-3. Create a separate PostgreSQL database for Hane (for example, a Neon project) and set its connection string as the backend's `DATABASE_URL` secret in Render. The Blueprint will not provision another Render database. Never point Hane at the unrelated `coursecontentgenerator` database.
-4. Enter `BREVO_API_KEY`, `DEFAULT_FROM_EMAIL`, and Razorpay secrets in Render. New prescription images are stored in PostgreSQL and are accessed through an authenticated owner/staff endpoint. Set `CLOUDINARY_URL` if you need durable public product and CMS uploads. OpenAI is optional.
-5. After deployment, verify `https://hane-pharmacy.onrender.com/api/health/`, the product API, and the storefront. Before real sales, verify the product catalog and image rights, set real price/tax/stock data, clear `is_demo` only for reviewed products, and replace placeholder legal, pharmacy, contact, and licensing content with reviewed information.
+1. Fork the repository
+2. Create feature branch: `git checkout -b feature/my-feature`
+3. Commit changes: `git commit -m "feat: add my feature"`
+4. Push to branch: `git push origin feature/my-feature`
+5. Submit pull request
 
-Render Free web services sleep when idle and block SMTP ports 25, 465, and 587. Configure `BREVO_API_KEY` to send Brevo email through HTTPS from that plan; SMTP is only a fallback for hosts that permit it. Check your database provider's backup, retention, and availability limits before relying on the service for real orders or prescriptions.
+---
 
-## Git commands
+## 📄 License
 
-For an existing clone, commit and push your changes from the repository root:
+This project is for educational purposes. Update license before commercial use.
 
-```powershell
-git status --short
-git add -u
-git add .github\workflows\abandoned-cart-reminders.yml frontend\src\components\AnnouncementBar.css frontend\src\pages\ProductGallery.css frontend\src\pages\AdminEditor.css
-git status --short
-git commit -m "Complete pharmacy submission readiness"
-git push
-```
+---
 
-Never commit `.env`, payment keys, `CLOUDINARY_URL`, SMTP keys, database URLs, or uploaded production prescriptions. Check `git status` before staging; do not stage unrelated local files.
+## 📞 Contact
 
-## Submission checklist
+**Email**: sharminelofar786@gmail.com  
+**GitHub**: [Hane Pharmacy Repository](https://github.com/sharmi-python-fullstack/Hane_Pharmacy)
 
-- [ ] Put a real Brevo API key and sender plus Razorpay test keys in `.env`; run the email test command.
-- [ ] Add GitHub Actions repository secrets `HANE_DATABASE_URL`, `DJANGO_SECRET_KEY`, `BREVO_API_KEY`, `DEFAULT_FROM_EMAIL`, and (if using uploads) `CLOUDINARY_URL` to enable the scheduled abandoned-cart workflow.
-- [ ] Set `CLOUDINARY_URL` in Render before relying on uploaded media across deploys.
-- [ ] Replace CMS legal/licence/contact placeholder text with your approved pharmacy details.
-- [ ] Create a production admin account and remove the documented demo accounts.
-- [ ] Test OTP, Rx upload/review, cart safety warning, payment success/failure, every email, unsubscribe link, status update, mobile layout, and all footer/nav links.
-- [ ] Submit the frontend URL, admin access (provided privately), database configuration details, and this README.
+---
+
+## 🙏 Acknowledgments
+
+- Django and Django REST Framework teams
+- React and Vite communities
+- Razorpay for payment integration
+- Brevo for email services
+- Tesseract OCR team
+- All open-source contributors
+
+---
+
+## 📚 Documentation
+
+For detailed documentation including:
+- Complete API reference
+- Database schema
+- Feature implementation details
+- Deployment guides
+- Advanced troubleshooting
+
+See: **[Complete Project Documentation](./DOCUMENTATION.md)**
+
+---
+
+**Version**: 1.0.0  
+**Last Updated**: December 2026
+
+Made with ❤️ by the Hane Pharmacy Team
