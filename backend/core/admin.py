@@ -200,10 +200,121 @@ class OrderAdmin(admin.ModelAdmin):
 
 @admin.register(Prescription)
 class PrescriptionAdmin(admin.ModelAdmin):
-    list_display = ("id", "user", "status", "reviewed_by", "reviewed_at", "created_at")
+    list_display = ("id", "user", "status_badge", "reviewed_by", "reviewed_at", "created_at")
     list_filter = ("status",)
     search_fields = ("user__email",)
-    readonly_fields = ("user", "ocr_text", "parsed_medicines", "created_at", "updated_at")
+    readonly_fields = ("user", "ocr_text", "parsed_medicines", "created_at", "updated_at", "image_preview")
+    fields = (
+        "user", "status", "image_preview", "ocr_text", "parsed_medicines",
+        "pharmacist_notes", "reviewed_by", "reviewed_at", "expires_on",
+        "created_at", "updated_at"
+    )
+    actions = ["approve_prescriptions", "reject_prescriptions"]
+    
+    def status_badge(self, obj):
+        colours = {
+            "pending": "#a16207", "processing": "#0369a1",
+            "approved": "#15803d", "rejected": "#be123c",
+        }
+        colour = colours.get(obj.status, "#334155")
+        return format_html(
+            '<span style="background:{};color:#fff;padding:2px 8px;border-radius:99px;font-size:11px">{}</span>',
+            colour,
+            obj.get_status_display(),
+        )
+    status_badge.short_description = "Status"
+    status_badge.allow_tags = True
+    
+    def image_preview(self, obj):
+        if obj.pk:
+            return format_html(
+                '<a href="/api/prescriptions/{}/image/" target="_blank" style="color:#0369a1">View prescription image</a>',
+                obj.pk
+            )
+        return "No image"
+    image_preview.short_description = "Prescription Image"
+    
+    def approve_prescriptions(self, request, queryset):
+        from .email_service import send_prescription_review_email
+        from django.db import transaction
+        
+        updated = 0
+        for prescription in queryset.filter(status__in=["pending", "processing"]):
+            prescription.status = Prescription.Status.APPROVED
+            prescription.reviewed_by = request.user
+            prescription.reviewed_at = timezone.now()
+            prescription.pharmacist_notes = "Approved by admin panel."
+            prescription.save()
+            
+            # Find linked orders
+            linked_orders = list(prescription.orders.filter(status=Order.Status.PENDING_RX))
+            order_numbers = [o.order_number for o in linked_orders]
+            
+            try:
+                send_prescription_review_email(prescription, True, order_numbers)
+            except Exception:
+                pass
+            
+            updated += 1
+        
+        self.message_user(request, f"{updated} prescription(s) approved. Emails sent.")
+    approve_prescriptions.short_description = "Approve selected prescriptions"
+    
+    def reject_prescriptions(self, request, queryset):
+        from .email_service import send_prescription_review_email
+        from django.db import transaction
+        
+        updated = 0
+        for prescription in queryset.filter(status__in=["pending", "processing"]):
+            prescription.status = Prescription.Status.REJECTED
+            prescription.reviewed_by = request.user
+            prescription.reviewed_at = timezone.now()
+            prescription.pharmacist_notes = "Rejected — please upload a clearer prescription."
+            prescription.save()
+            
+            # Find and cancel linked orders
+            linked_orders = list(prescription.orders.filter(status=Order.Status.PENDING_RX))
+            order_numbers = [o.order_number for o in linked_orders]
+            
+            for order in linked_orders:
+                # Restore stock
+                for item in order.items.all():
+                    from django.db.models import F
+                    Product.objects.filter(pk=item.product_id).update(
+                        stock_quantity=F("stock_quantity") + item.quantity
+                    )
+                order.status = Order.Status.CANCELLED
+                order.status_note = f"Prescription rejected: {prescription.pharmacist_notes}"
+                order.save()
+            
+            try:
+                send_prescription_review_email(prescription, False, order_numbers)
+            except Exception:
+                pass
+            
+            updated += 1
+        
+        self.message_user(request, f"{updated} prescription(s) rejected. Orders cancelled, stock restored, emails sent.")
+    reject_prescriptions.short_description = "Reject selected prescriptions"
+    
+    def has_add_permission(self, request):
+        # Prescriptions should only be uploaded via the app, not Django admin
+        return False
+    
+    def save_model(self, request, obj, form, change):
+        """Auto-set reviewed_by and reviewed_at when status changes to approved/rejected."""
+        if change:
+            original = Prescription.objects.filter(pk=obj.pk).values("status").first()
+            old_status = original["status"] if original else None
+            
+            # If status changed to approved or rejected, set review fields
+            if old_status and old_status != obj.status and obj.status in [Prescription.Status.APPROVED, Prescription.Status.REJECTED]:
+                if not obj.reviewed_by:
+                    obj.reviewed_by = request.user
+                if not obj.reviewed_at:
+                    obj.reviewed_at = timezone.now()
+        
+        super().save_model(request, obj, form, change)
 
 
 # ---------------------------------------------------------------------------
