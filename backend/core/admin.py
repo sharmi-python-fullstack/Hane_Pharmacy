@@ -389,8 +389,16 @@ class SiteContentCMSAdmin(admin.ModelAdmin):
 
 @admin.register(HeroBanner)
 class HeroBannerAdmin(admin.ModelAdmin):
-    list_display = ("title", "is_active", "sort_order", "cta_label", "cta_url")
+    list_display = ("title", "banner_preview", "is_active", "sort_order", "cta_label")
     list_editable = ("is_active", "sort_order")
+    # Use image_url only — no file uploads on Render free tier
+    fields = ("title", "subtitle", "image_url", "background_color", "text_color", "cta_label", "cta_url", "is_active", "sort_order")
+
+    def banner_preview(self, obj):
+        if obj.image_url:
+            return format_html('<img src="{}" style="width:80px;height:40px;object-fit:cover;border-radius:4px"/>', obj.image_url)
+        return "No image"
+    banner_preview.short_description = "Preview"
 
 
 # ---------------------------------------------------------------------------
@@ -422,16 +430,34 @@ class NewsletterSubscriberAdmin(admin.ModelAdmin):
 
 @admin.register(Category)
 class CategoryAdmin(admin.ModelAdmin):
-    list_display = ("name", "is_active", "sort_order")
+    list_display = ("name", "image_preview_thumb", "is_active", "sort_order")
     list_editable = ("is_active", "sort_order")
     prepopulated_fields = {"slug": ("name",)}
+    # Only use image_url (no file upload) — Render free tier has no persistent disk
+    fields = ("name", "slug", "description", "image_url", "icon", "parent", "is_active", "sort_order")
+    readonly_fields = ()
+
+    def image_preview_thumb(self, obj):
+        url = obj.image_url or (obj.image.url if obj.image else None)
+        if url:
+            return format_html('<img src="{}" style="width:48px;height:48px;object-fit:cover;border-radius:6px"/>', url)
+        return "No image"
+    image_preview_thumb.short_description = "Image"
 
 
 @admin.register(MedicalBrand)
 class MedicalBrandAdmin(admin.ModelAdmin):
-    list_display = ("name", "is_featured", "sort_order", "offer_text")
+    list_display = ("name", "logo_preview_thumb", "is_featured", "sort_order", "offer_text")
     list_editable = ("is_featured", "sort_order")
     prepopulated_fields = {"slug": ("name",)}
+    fields = ("name", "slug", "logo_url", "offer_text", "is_featured", "sort_order")
+
+    def logo_preview_thumb(self, obj):
+        url = obj.logo_url or (obj.logo.url if obj.logo else None)
+        if url:
+            return format_html('<img src="{}" style="width:48px;height:48px;object-fit:contain;border-radius:6px"/>', url)
+        return "No logo"
+    logo_preview_thumb.short_description = "Logo"
 
 
 # ---------------------------------------------------------------------------
